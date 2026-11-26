@@ -105,7 +105,7 @@ open class CellTrackingBase(
 
     val controllerColor = Vector3f(0.12f)
 
-    lateinit var leftWristMenu: MultiWristMenu
+    lateinit var leftWristMenu: VRFloatingMenu
 
     var enableTrackingPreview = true
 
@@ -166,12 +166,12 @@ open class CellTrackingBase(
         }
 
         logger.info("Adding onDeviceConnect handlers")
-        hmd.onDeviceConnect { hmd, device, timestamp ->
+        hmd.onDeviceConnect { trackerInput, device, timestamp ->
             logger.info("onDeviceConnect called, cam=${sciview.camera}")
             if (device.type == TrackedDeviceType.Controller) {
                 logger.info("Got device ${device.name} at $timestamp")
                 device.model?.let {
-                    hmd.attachToNode(device, it, sciview.camera)
+                    trackerInput.attachToNode(device, it, sciview.camera)
                     val meshPrimitives = mutableListOf<Mesh>()
                     fun collectMeshChildren(node: Node) {
                         if (node is Mesh) {
@@ -192,11 +192,10 @@ open class CellTrackingBase(
                         leftVRController = device
                         device.model?.let {
                             it.name = "leftHand"
-                            leftWristMenu = MultiWristMenu(it,
+                            leftWristMenu = VRFloatingMenu(
                                 columnScale = 0.03f,
-                                columnBasePosition = Vector3f(0.03f, 0.02f, 0.11f),
-                                columnRotation = Quaternionf().rotationXYZ(-1.5f, 1.7f, 0f),
-
+                                positionOffset = Vector3f(0f, 0.02f, 0f),
+                                scene = sciview.currentScene, hmd = hmd, cursor = cursor, camera = sciview.camera!!
                             )
                             setupElephantMenu()
                             setupGeneralMenu()
@@ -957,11 +956,9 @@ open class CellTrackingBase(
     fun launchMenuPointerIntersectionThread() {
         logger.info("Launched pointer menu intersection thread")
         while (sciview.running) {
-            if (::leftWristMenu.isInitialized) {
+            if (::leftWristMenu.isInitialized && leftWristMenu.isMenuVisible) {
                 if (cursor.cursorPointer.boundingBox != null && leftWristMenu.boundingBox != null) {
-                    var intersects = leftWristMenu.boundingBox!!.intersects(cursor.cursorSphere.boundingBox!!)
-                    // Only intersect if the menu is visible
-                    intersects = intersects && leftWristMenu.isMenuVisible
+                    val intersects = leftWristMenu.isCursorNear(cursor.getPosition(), 0.1f)
                     // No need to call the switch logic every iteration, only when the state changes
                     if (intersects != lastMenuProximity) {
                         cursor.switchSphereAndPointer(wantPointer = intersects)
