@@ -956,15 +956,19 @@ open class CellTrackingBase(
     fun launchMenuPointerIntersectionThread() {
         logger.info("Launched pointer menu intersection thread")
         while (sciview.running) {
-            if (::leftWristMenu.isInitialized && leftWristMenu.isMenuVisible) {
-                if (cursor.cursorPointer.boundingBox != null && leftWristMenu.boundingBox != null) {
-                    val intersects = leftWristMenu.isCursorNear(cursor.getPosition(), 0.1f)
-                    // No need to call the switch logic every iteration, only when the state changes
-                    if (intersects != lastMenuProximity) {
-                        cursor.switchSphereAndPointer(wantPointer = intersects)
-                        lastMenuProximity = intersects
+            try {
+                if (::leftWristMenu.isInitialized && leftWristMenu.isMenuVisible) {
+                    if (cursor.cursorPointer.boundingBox != null && leftWristMenu.boundingBox != null) {
+                        val intersects = leftWristMenu.isCursorNear(cursor.getPosition(), 0.1f)
+                        // No need to call the switch logic every iteration, only when the state changes
+                        if (intersects != lastMenuProximity) {
+                            cursor.switchSphereAndPointer(wantPointer = intersects)
+                            lastMenuProximity = intersects
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                logger.warn("Menu intersection failed: ${e.message}")
             }
             Thread.sleep(50)
         }
