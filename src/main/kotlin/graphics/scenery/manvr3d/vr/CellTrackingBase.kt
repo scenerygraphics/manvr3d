@@ -780,6 +780,10 @@ open class CellTrackingBase(
 
         val toggleMenu = ClickBehaviour { _, _ ->
             leftWristMenu.toggleVisibility()
+            // Revert back to normal cursor when the menu is toggled off
+            if (!leftWristMenu.isMenuVisible) {
+                cursor.switchSphereAndPointer(false)
+            }
         }
 
         val cycleMenuPrevious = ClickBehaviour { _, _ ->
@@ -830,7 +834,12 @@ open class CellTrackingBase(
             hmd,
             listOf(OpenXRHMD.OpenXRButton.Side),
             listOf(TrackerRole.LeftHand),
-            grabButtonManager
+            grabButtonManager,
+            onDrag = { delta ->
+                leftWristMenu.apply {
+                    setHandlePosition(getHandlePosition() + delta)
+                }
+            }
         )
 
         val defaultCycleFwdLabel = mapper.getMapping(buttonMapper.CYCLE_MENU_FWD)?.label ?: ""
