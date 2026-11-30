@@ -911,7 +911,7 @@ class Manvr3dMain: TimepointObserver {
     /** Forwards an edit event to [fileLogger] for recording. */
     fun recordVREditEvent(eventName: String, duration: Duration = 0.seconds) {
         if (!isVRactive) return
-        fileLogger.recordEvent(eventName, vrTracking.cursor.getPosition(), vrTracking.hmd.getPosition(),
+        fileLogger.recordEvent(eventName, vrTracking.cursor.getPosition(), vrTracking.headWorldPos(),
             volumeNode.spatial(), duration)
     }
 

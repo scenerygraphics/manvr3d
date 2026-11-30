@@ -71,7 +71,8 @@ class ControllerTrackBehaviour(val context: CellTrackingBase) : DragBehaviour {
             geometryHandler.selectClosestSpotsVR(p, volume.currentTimepoint,
                 cursor.radius * cursor.visualScale, false)
 
-        context.fileLogger.incrementControllerTracking(p, context.hmd.getPosition(), volume.spatial())
+        context.fileLogger.incrementControllerTracking(
+            p, context.headWorldPos(), volume.spatial())
 
         logger.debug("Tracked a new spot at position $p")
         logger.debug("Selected spot is $selectedSpot")

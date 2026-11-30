@@ -983,6 +983,14 @@ open class CellTrackingBase(
         }
     }
 
+    /** Head position in world space; combines the sciview camera's location with the [hmd] position. */
+    fun headWorldPos(): Vector3f {
+        sciview.camera?.let {
+            return Vector3f(it.spatial().position).add(hmd.getPosition())
+        }
+        return Vector3f()
+    }
+
     /** Samples a given [volume] from an [origin] point along a [direction].
      * @return a pair of lists, containing the samples and sample positions, respectively. */
     protected fun sampleRayThroughVolume(origin: Vector3f, direction: Vector3f, volume: Volume): Pair<List<Float>?, List<Vector3f>?> {
