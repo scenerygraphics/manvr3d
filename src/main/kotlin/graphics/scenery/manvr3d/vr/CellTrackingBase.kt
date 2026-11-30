@@ -105,7 +105,7 @@ open class CellTrackingBase(
 
     val controllerColor = Vector3f(0.12f)
 
-    lateinit var leftWristMenu: VRFloatingMenu
+    lateinit var leftVRMenu: VRFloatingMenu
 
     var enableTrackingPreview = true
 
@@ -192,16 +192,18 @@ open class CellTrackingBase(
                         leftVRController = device
                         device.model?.let {
                             it.name = "leftHand"
-                            leftWristMenu = VRFloatingMenu(
+                            leftVRMenu = VRFloatingMenu(
                                 columnScale = 0.03f,
-                                positionOffset = Vector3f(0f, 0.02f, 0f),
+                                spawnPosition = {
+                                    (it.boundingBox?.worldCenter ?: Vector3f()) + Vector3f(0f, 0.1f, 0f)
+                                },
                                 scene = sciview.currentScene, hmd = hmd, cursor = cursor, camera = sciview.camera!!
                             )
                             setupElephantMenu()
                             setupGeneralMenu()
                             setupTrackingMenu()
                             onLeftHandReady()
-                            leftWristMenu.hideAll()
+                            leftVRMenu.hideAll()
                             buttonMapper.mapper.attachUIForRole(device.role, it, textScale = 0.018f)
                             logger.info("Finished setting up left controller button layout")
                         }
@@ -264,20 +266,20 @@ open class CellTrackingBase(
         val colName = "Elephant Menu"
         val delay = 500
 
-        leftWristMenu.addColumn(colName)
-        leftWristMenu.addButton(colName, "Stage all",
+        leftVRMenu.addColumn(colName)
+        leftVRMenu.addButton(colName, "Stage all",
             command = { updateElephantActions(ElephantMode.StageSpots) }, depressDelay = delay,
             color = unpressedColor, touchingColor = touchingColor, pressedColor = pressedColor)
-        leftWristMenu.addButton(colName, "Train All TPs",
+        leftVRMenu.addButton(colName, "Train All TPs",
             command = { updateElephantActions(ElephantMode.TrainAll) }, depressDelay = delay,
             color = unpressedColor, touchingColor = touchingColor, pressedColor = pressedColor)
-        leftWristMenu.addButton(colName, "Predict All",
+        leftVRMenu.addButton(colName, "Predict All",
             command = { updateElephantActions(ElephantMode.PredictAll) }, depressDelay = delay,
             color = unpressedColor, touchingColor = touchingColor, pressedColor = pressedColor)
-        leftWristMenu.addButton(colName, "Predict TP",
+        leftVRMenu.addButton(colName, "Predict TP",
             command = { updateElephantActions(ElephantMode.PredictTP) }, depressDelay = delay,
             color = unpressedColor, touchingColor = touchingColor, pressedColor = pressedColor)
-        leftWristMenu.addButton(colName, "Link All",
+        leftVRMenu.addButton(colName, "Link All",
             command = { updateElephantActions(ElephantMode.NNLinking) }, depressDelay = delay,
             color = unpressedColor, touchingColor = touchingColor, pressedColor = pressedColor)
 
@@ -385,14 +387,14 @@ open class CellTrackingBase(
         )
 
 
-        leftWristMenu.addColumn("General Menu")
-        leftWristMenu.addRow("General Menu",
+        leftVRMenu.addColumn("General Menu")
+        leftVRMenu.addRow("General Menu",
             goToFirstBtn, playSlowerBtn, togglePlaybackDirBtn, playFasterBtn, goToLastBtn)
-        leftWristMenu.addRow(
+        leftVRMenu.addRow(
             "General Menu", undoButton, redoButton, resetViewButton)
 
 
-        leftWristMenu.addColumn("Toggle Menu")
+        leftVRMenu.addColumn("Toggle Menu")
 
         val decTransparencyBtn = Button(
             " - ", command = {
@@ -414,7 +416,7 @@ open class CellTrackingBase(
             }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
             touchingColor = touchingColor, default = volume.visible, textInFront = true)
 
-        leftWristMenu.addRow("Toggle Menu", volumeToggleBtn, decTransparencyBtn, incTransparencyBtn)
+        leftVRMenu.addRow("Toggle Menu", volumeToggleBtn, decTransparencyBtn, incTransparencyBtn)
 
         val autoContrastBtn = Button(
             "Auto Contrast", command = {
@@ -453,7 +455,7 @@ open class CellTrackingBase(
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
-        leftWristMenu.addRow("Toggle Menu", autoContrastBtn,
+        leftVRMenu.addRow("Toggle Menu", autoContrastBtn,
             lowerBoundDownBtn, lowerBoundUpBtn, upperBoundDownBtn, upperBoundUpBtn)
 
         val lensToggleButton = ToggleButton(
@@ -488,7 +490,7 @@ open class CellTrackingBase(
         }, byTouch = false, defaultColor = color,pressedColor = pressedColor,
             touchingColor = touchingColor, default = true, textInFront = true)
 
-        leftWristMenu.addRow("Toggle Menu",
+        leftVRMenu.addRow("Toggle Menu",
             lensToggleButton, lensRadiusDownBtn, lensRadiusUpBtn, lensBackgroundButton)
 
         val spotRadiusUpBtn = Button(
@@ -524,7 +526,7 @@ open class CellTrackingBase(
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
-        leftWristMenu.addRow("Toggle Menu", toggleSpotVisBtn, spotRadiusDownBtn, spotRadiusUpBtn, resetSpotRadiusBtn)
+        leftVRMenu.addRow("Toggle Menu", toggleSpotVisBtn, spotRadiusDownBtn, spotRadiusUpBtn, resetSpotRadiusBtn)
 
         val trackRadiusUpBtn = Button(
             " + ", command = {
@@ -559,27 +561,27 @@ open class CellTrackingBase(
             touchingColor = touchingColor, default = false, textInFront = true
         )
 
-        leftWristMenu.addRow("Toggle Menu",
+        leftVRMenu.addRow("Toggle Menu",
             toggleTrackVisBtn, trackRadiusDownBtn, trackRadiusUpBtn, shortTracksToggleBtn)
 
-        leftWristMenu.addToggleButton("Toggle Menu", "Preview Off", "Preview On",
+        leftVRMenu.addToggleButton("Toggle Menu", "Preview Off", "Preview On",
             command = { state ->
             enableTrackingPreview = state
             geometryHandler.toggleLinkPreviews(enableTrackingPreview)
         }, color = color, pressedColor = pressedColor, touchingColor = touchingColor, defaultState = enableTrackingPreview)
 
 
-        leftWristMenu.addColumn("Cleanup Menu")
-        leftWristMenu.addButton("Cleanup Menu", "Merge overlaps", command = {
+        leftVRMenu.addColumn("Cleanup Menu")
+        leftVRMenu.addButton("Cleanup Menu", "Merge overlaps", command = {
             manvr3d.mergeOverlapsAndUpdate(volume.currentTimepoint)
         }, color = color, pressedColor = pressedColor, touchingColor = touchingColor)
-        leftWristMenu.addButton("Cleanup Menu", "Merge selected", command = {
+        leftVRMenu.addButton("Cleanup Menu", "Merge selected", command = {
             manvr3d.mergeSelectionAndUpdate()
         }, color = color, pressedColor = pressedColor, touchingColor = touchingColor)
-        leftWristMenu.addButton("Cleanup Menu", "Delete Graph", command = {
+        leftVRMenu.addButton("Cleanup Menu", "Delete Graph", command = {
             manvr3d.deleteGraphAndUpdate()
         }, byTouch = false, color = color, pressedColor = pressedColor, touchingColor = touchingColor)
-        leftWristMenu.addButton("Cleanup Menu", "Delete TP", command = {
+        leftVRMenu.addButton("Cleanup Menu", "Delete TP", command = {
             manvr3d.deleteTimepointAndUpdate(volume.currentTimepoint)
         }, byTouch = false, color = color, pressedColor = pressedColor, touchingColor = touchingColor)
 
@@ -587,7 +589,7 @@ open class CellTrackingBase(
     }
 
     fun setupTrackingMenu() {
-        leftWristMenu.addColumn("Tracking Menu")
+        leftVRMenu.addColumn("Tracking Menu")
 
         val trackAllButton = Button(" |<->| ", command = {
             thread {
@@ -637,7 +639,7 @@ open class CellTrackingBase(
             }
         }, depressDelay = 250, textInFront = true)
 
-        leftWristMenu.addRow("Tracking Menu", trackAllButton, trackBwdButton, trackFwdButton)
+        leftVRMenu.addRow("Tracking Menu", trackAllButton, trackBwdButton, trackFwdButton)
 
 
         val attachLensToCellBtn = Button("Lens to cell", command = {
@@ -651,7 +653,7 @@ open class CellTrackingBase(
             isLensingActive = false
         }, depressDelay = 250, textInFront = true)
 
-        leftWristMenu.addRow("Tracking Menu", attachLensToCellBtn, resetLensBtn)
+        leftVRMenu.addRow("Tracking Menu", attachLensToCellBtn, resetLensBtn)
 
         val selectBranchBtn = Button("Select Branch", command = {
             geometryHandler.selectBranch()
@@ -661,7 +663,7 @@ open class CellTrackingBase(
             geometryHandler.markSelectionVerified()
         }, depressDelay = 250, textInFront = true)
 
-        leftWristMenu.addRow("Tracking Menu", selectBranchBtn, markVerifiedBtn)
+        leftVRMenu.addRow("Tracking Menu", selectBranchBtn, markVerifiedBtn)
 
         val hideUnselectedBtn = Button("Hide Unselected", command = {
             geometryHandler.hideUnselected()
@@ -671,9 +673,9 @@ open class CellTrackingBase(
             geometryHandler.resetVisibility()
         }, depressDelay = 250, textInFront = true)
 
-        leftWristMenu.addRow("Tracking Menu", hideUnselectedBtn, resetVisibilityBtn)
+        leftVRMenu.addRow("Tracking Menu", hideUnselectedBtn, resetVisibilityBtn)
 
-        leftWristMenu.addToggleButton("Tracking Menu", "Show Uncertainty", "Show Uncertainty",
+        leftVRMenu.addToggleButton("Tracking Menu", "Show Uncertainty", "Show Uncertainty",
             command = { state ->
                 manvr3d.toggleUncertaintyColoring(state)
                 manvr3d.updateUI()
@@ -772,22 +774,27 @@ open class CellTrackingBase(
 
         thumbstickMovement = ThumbstickMovement.createAndSet(
             hmd, TrackerRole.LeftHand, cam, 1.5f, 1.5f,
-            Quaternionf().rotateX(Math.toRadians(-45.0).toFloat())
+            // The grip offset is rotated because many controllers have their joystick plane
+            // rotated against their model coordinate system
+            Quaternionf().rotateX(Math.toRadians(-45.0).toFloat()),
+            { delta ->
+                leftVRMenu.nudgeHandlePosition(delta)
+            }
         )
 
         val scaleCursorOrSpotsUp = AnalogInputWrapper(ScaleCursorOrSpotsBehaviour(manvr3d, 1.02f), sciview.currentScene)
         val scaleCursorOrSpotsDown = AnalogInputWrapper(ScaleCursorOrSpotsBehaviour(manvr3d, 0.98f), sciview.currentScene)
 
         val toggleMenu = ClickBehaviour { _, _ ->
-            leftWristMenu.toggleVisibility()
+            leftVRMenu.toggleVisibility()
             // Revert back to normal cursor when the menu is toggled off
-            if (!leftWristMenu.isMenuVisible) {
+            if (!leftVRMenu.isMenuVisible) {
                 cursor.switchSphereAndPointer(false)
             }
         }
 
         val cycleMenuPrevious = ClickBehaviour { _, _ ->
-            leftWristMenu.cyclePrevious()
+            leftVRMenu.cyclePrevious()
         }
 
         mapper.bind(hmd, buttonMapper.STEP_FWD, AnalogInputWrapper(
@@ -836,9 +843,7 @@ open class CellTrackingBase(
             listOf(TrackerRole.LeftHand),
             grabButtonManager,
             onDrag = { delta ->
-                leftWristMenu.apply {
-                    setHandlePosition(getHandlePosition() + delta)
-                }
+                leftVRMenu.nudgeHandlePosition(delta)
             }
         )
 
@@ -966,9 +971,9 @@ open class CellTrackingBase(
         logger.info("Launched pointer menu intersection thread")
         while (sciview.running) {
             try {
-                if (::leftWristMenu.isInitialized && leftWristMenu.isMenuVisible) {
-                    if (cursor.cursorPointer.boundingBox != null && leftWristMenu.boundingBox != null) {
-                        val intersects = leftWristMenu.isCursorNear(cursor.getPosition(), 0.1f)
+                if (::leftVRMenu.isInitialized && leftVRMenu.isMenuVisible) {
+                    if (cursor.cursorPointer.boundingBox != null && leftVRMenu.boundingBox != null) {
+                        val intersects = leftVRMenu.isCursorNear(cursor.getPosition(), 0.1f)
                         // No need to call the switch logic every iteration, only when the state changes
                         if (intersects != lastMenuProximity) {
                             cursor.switchSphereAndPointer(wantPointer = intersects)

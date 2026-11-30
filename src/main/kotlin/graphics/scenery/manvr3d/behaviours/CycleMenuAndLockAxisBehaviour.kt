@@ -23,7 +23,7 @@ class CycleMenuAndLockAxisBehaviour(
     override fun init(x: Int, y: Int) {
         context.resetRotationBtnManager.pressButton(button, role)
         if (!context.resetRotationBtnManager.isTwoHandedActive()) {
-            context.leftWristMenu.cycleNext()
+            context.leftVRMenu.cycleNext()
         }
     }
     override fun drag(x: Int, y: Int) {}
