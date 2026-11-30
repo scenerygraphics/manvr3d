@@ -869,7 +869,7 @@ class GeometryHandler(
     private fun deselectLink(linkNode: LinkNode) = mastodonData.selectionModel.setSelected(linkNode.link, false)
 
 
-    fun selectBranch() {
+    fun selectBranchFromSelection() {
         val graph = mastodonData.model.graph
         val selection = mastodonData.selectionModel
         // Grab all selected spots, or source spots from selected edges

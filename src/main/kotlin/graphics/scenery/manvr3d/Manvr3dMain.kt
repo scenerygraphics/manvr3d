@@ -5,8 +5,6 @@ package graphics.scenery.manvr3d
 import bdv.viewer.Source
 import bdv.viewer.SourceAndConverter
 import graphics.scenery.*
-import graphics.scenery.attribute.spatial.DefaultSpatial
-import graphics.scenery.attribute.spatial.Spatial
 import graphics.scenery.backends.RenderConfigReader
 import graphics.scenery.controls.OpenXRHMD
 import graphics.scenery.controls.behaviours.SelectCommand
@@ -806,29 +804,38 @@ class Manvr3dMain: TimepointObserver {
         val scene = sciviewWin.camera?.getScene() ?: throw IllegalStateException("Could not find input scene!")
         val renderer = sciviewWin.getSceneryRenderer() ?: throw IllegalStateException("Could not find scenery renderer!")
 
-        val clickInstance = SelectCommand(
+        class ClickSelect(addOnly: Boolean): SelectCommand(
             "Click Instance", renderer, scene, { scene.findObserver() },
             ignoredObjects = listOf(Volume::class.java, RAIVolume::class.java, BufferedVolume::class.java, Mesh::class.java),
             action = { result, _, _ ->
                 // Remove previous selections first
-                geometryHandler.clearSpotSelection()
+                if (!addOnly) {
+                    geometryHandler.clearSpotSelection()
+                }
                 result.matches.firstOrNull()?.let { match ->
                     (match.node as? InstancedNode.Instance)?.let {
-                    geometryHandler.selectSpot2D(it)
+                        geometryHandler.selectSpot2D(it)
+                    }
                 }
-                }
-
             }
         )
 
         sciviewWin.getSceneryRenderer()?.let { r ->
             // Triggered when the user clicks on any object
-            handler.addBehaviour("Click Instance", clickInstance)
+            handler.addBehaviour("Click Instance", ClickSelect(false))
             handler.addKeyBinding("Click Instance", "button1")
+
+            handler.addBehaviour("Click Instance (expand selection)", ClickSelect(true))
+            handler.addKeyBinding("Click Instance (expand selection)", "shift button1")
 
             handler.addBehaviour("Move Instance", MoveSpotByMouseBehaviour(
                 { scene.findObserver() }, mastodon, this))
             handler.addKeyBinding("Move Instance", "SPACE")
+
+            handler.addBehaviour("Select Branch", ClickBehaviour({ _, _ ->
+                geometryHandler.selectBranchFromSelection()
+            }))
+            handler.addKeyBinding("Select Branch", "shift SPACE")
         }
 
     }

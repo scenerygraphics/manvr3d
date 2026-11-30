@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.5 Snapshot-2]
+
+### Added
+
+- Add floating menu instead of a wrist-based menu. Spawns at the left controller, can be dragged with the drag handle ([#33](https://github.com/scenerygraphics/manvr3d/pull/33))
+- Add Shift-Click behaviour in the non-VR manvr3d window to add to a selection ([#33](https://github.com/scenerygraphics/manvr3d/pull/33))
+- Add Shift-Space behaviour to select a branch analogous to Mastodon ([#33](https://github.com/scenerygraphics/manvr3d/pull/33))
+
+### Fixed
+
+- Fix HMD position calculation in the file logging ([#33](https://github.com/scenerygraphics/manvr3d/pull/33))
+
 ## [v0.5 Snapshot]
 
 ### Added

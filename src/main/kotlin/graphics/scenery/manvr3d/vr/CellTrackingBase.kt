@@ -656,7 +656,7 @@ open class CellTrackingBase(
         leftVRMenu.addRow("Tracking Menu", attachLensToCellBtn, resetLensBtn)
 
         val selectBranchBtn = Button("Select Branch", command = {
-            geometryHandler.selectBranch()
+            geometryHandler.selectBranchFromSelection()
         }, depressDelay = 250, textInFront = true)
 
         val markVerifiedBtn = Button("Mark Completed", command = {
