@@ -1,7 +1,6 @@
 package graphics.scenery.manvr3d.ui
 
 import graphics.scenery.manvr3d.Manvr3dMain
-import graphics.scenery.manvr3d.vr.CellTrackingBase
 import graphics.scenery.manvr3d.vr.CellTrackingBase.ElephantMode
 import graphics.scenery.manvr3d.vr.CellTrackingBase.PlaybackDirection
 import graphics.scenery.ui.Button
@@ -9,7 +8,6 @@ import graphics.scenery.ui.ToggleButton
 import graphics.scenery.ui.VRFloatingMenu
 import graphics.scenery.utils.lazyLogger
 import org.joml.Vector3f
-import sc.iview.SciView
 import kotlin.concurrent.thread
 import kotlin.time.DurationUnit
 
@@ -90,18 +88,18 @@ class MenuBuilder(
 
         val undoButton = Button(
             "Undo",
-            command = { manvr3d.undoRedo() }, byTouch = false, depressDelay = 250,
+            command = { manvr3d.undoRedo() }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
         val redoButton = Button(
             "Redo",
-            command = { manvr3d.undoRedo(redo = true) }, byTouch = false, depressDelay = 250,
+            command = { manvr3d.undoRedo(redo = true) }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
         val resetViewButton = Button(
             "Recenter", command = {
                 manvr3d.resetView()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -116,7 +114,7 @@ class MenuBuilder(
                     "Play & Track ${if (vrBase.playDirection == PlaybackDirection.Forward) "forward" else "backward"}",
                     distance = 1.2f, size = 0.2f, centered = true
                 )
-            }, byTouch = false, defaultColor = Vector3f(0.52f, 0.87f, 0.86f), default = false,
+            }, byTouch = false, defaultColor = Vector3f(0.52f, 0.87f, 0.86f), default = false, grabable = false,
             touchingColor = color, pressedColor = Vector3f(0.84f, 0.87f, 0.52f), textInFront = true
         )
         val playSlowerBtn = Button(
@@ -127,7 +125,7 @@ class MenuBuilder(
                     distance = 1.2f, size = 0.2f, centered = true
                 )
             }, byTouch = false, depressDelay = 250, defaultColor = color,
-            pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
+            pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true, grabable = false,
         )
         val playFasterBtn = Button(
             ">", command = {
@@ -136,7 +134,7 @@ class MenuBuilder(
                     "Speed: ${"%.0f".format(vrBase.volumesPerSecond)} vol/s",
                     distance = 1.2f, size = 0.2f, centered = true
                 )
-            }, byTouch = false, depressDelay = 250, defaultColor = color,
+            }, byTouch = false, depressDelay = 250, defaultColor = color, grabable = false,
             pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
         val goToLastBtn = Button(
@@ -146,7 +144,7 @@ class MenuBuilder(
                 vrBase.notifyObservers(manvr3d.volumeNode.currentTimepoint)
                 cam.showMessage("Jumped to timepoint ${manvr3d.volumeNode.currentTimepoint}.",
                     distance = 1.2f, size = 0.2f, centered = true)
-            }, byTouch = false, depressDelay = 250, defaultColor = color,
+            }, byTouch = false, depressDelay = 250, defaultColor = color, grabable = false,
             pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
         val goToFirstBtn = Button(
@@ -156,7 +154,7 @@ class MenuBuilder(
                 vrBase.notifyObservers(manvr3d.volumeNode.currentTimepoint)
                 cam.showMessage("Jumped to timepoint ${manvr3d.volumeNode.currentTimepoint}.",
                     distance = 1.2f, size = 0.2f, centered = true)
-            }, byTouch = false, depressDelay = 250, defaultColor = color,
+            }, byTouch = false, depressDelay = 250, defaultColor = color, grabable = false,
             pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -173,21 +171,21 @@ class MenuBuilder(
         val decTransparencyBtn = Button(
             " - ", command = {
                 manvr3d.shiftVolumeTransparency(delta = -0.1f)
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
         val incTransparencyBtn = Button(
             " + ", command = {
                 manvr3d.shiftVolumeTransparency(delta = 0.1f)
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
         val volumeToggleBtn = ToggleButton(
-            "manvr3d.volumeNode off", "manvr3d.volumeNode on", command = { state ->
+            "Volume off", "Volume on", command = { state ->
                 manvr3d.setVolumeOnlyVisibility(state)
-            }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
+            }, byTouch = false, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = manvr3d.volumeNode.visible, textInFront = true)
 
         menu.addRow("Toggle Menu", volumeToggleBtn, decTransparencyBtn, incTransparencyBtn)
@@ -195,13 +193,14 @@ class MenuBuilder(
         val autoContrastBtn = Button(
             "Auto Contrast", command = {
                 manvr3d.toggleAutoIntensity()
-            }, byTouch = false, defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true)
+            }, byTouch = false, defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor,
+            grabable = false, textInFront = true)
 
         val lowerBoundUpBtn = Button(
             " L+ ", command =  {
                 manvr3d.intensity.rangeMin /= 0.8f
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -209,7 +208,7 @@ class MenuBuilder(
             " L- ", command =  {
                 manvr3d.intensity.rangeMin *= 0.8f
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -217,7 +216,7 @@ class MenuBuilder(
             " H+ ", command =  {
                 manvr3d.intensity.rangeMax /= 0.8f
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -225,7 +224,7 @@ class MenuBuilder(
             " H- ", command =  {
                 manvr3d.intensity.rangeMax *= 0.8f
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -241,27 +240,27 @@ class MenuBuilder(
                 } else {
                     fileLogger.endLensing()
                 }
-            }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
+            }, byTouch = false, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = vrBase.isLensingActive, textInFront = true)
 
         val lensRadiusDownBtn = Button(
             " R- ", command = {
                 vrBase.changeLensingRadius(0.8f)
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
         val lensRadiusUpBtn = Button(
             " R+ ", command = {
                 vrBase.changeLensingRadius(1.2f)
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
         val lensBackgroundButton = ToggleButton("Context Off", "Context On", command = {
             val backgroundState = manvr3d.volumeNode.lensingBackgroundStrength > 0.001
             manvr3d.volumeNode.lensingBackgroundStrength = if (backgroundState) 0.0f else 0.04f
-        }, byTouch = false, defaultColor = color,pressedColor = pressedColor,
+        }, byTouch = false, defaultColor = color,pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = true, textInFront = true)
 
         menu.addRow("Toggle Menu",
@@ -271,7 +270,7 @@ class MenuBuilder(
             " + ", command = {
                 manvr3d.geometryHandler.increaseSphereInstanceScale()
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -279,7 +278,7 @@ class MenuBuilder(
             " - ", command = {
                 manvr3d.geometryHandler.decreaseSphereInstanceScale()
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -288,7 +287,7 @@ class MenuBuilder(
             command = { state ->
                 manvr3d.isSpotVisible = state
                 geometryHandler.setSpotVisibility(manvr3d.isSpotVisible)
-            }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
+            }, byTouch = false, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = manvr3d.isSpotVisible, textInFront = true
         )
 
@@ -296,7 +295,7 @@ class MenuBuilder(
             "Reset Size", command = {
                 manvr3d.geometryHandler.resetSphereInstanceScale()
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -306,7 +305,7 @@ class MenuBuilder(
             " + ", command = {
                 manvr3d.geometryHandler.increaseLinkScale()
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -314,7 +313,7 @@ class MenuBuilder(
             " - ", command = {
                 manvr3d.geometryHandler.decreaseLinkScale()
                 manvr3d.updateUI()
-            }, byTouch = false, depressDelay = 250,
+            }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
         )
 
@@ -324,14 +323,14 @@ class MenuBuilder(
                 manvr3d.isTrackVisible = state
                 geometryHandler.setTrackVisibility(manvr3d.isTrackVisible)
             }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
-            touchingColor = touchingColor, default = true, textInFront = true
+            touchingColor = touchingColor, default = true, textInFront = true, grabable = false
         )
 
         val shortTracksToggleBtn = ToggleButton(
             "Full Tracks", "Short Tracks", command = { state ->
                 manvr3d.geometryHandler.showShortTrackWindow = state
                 manvr3d.geometryHandler.updateSegmentVisibility()
-            }, defaultColor = color, pressedColor = pressedColor,
+            }, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = false, textInFront = true
         )
 
@@ -383,7 +382,7 @@ class MenuBuilder(
                 manvr3d.geometryHandler.clearSpotSelection()
                 manvr3d.geometryHandler.clearLinkSelection()
             }
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         val trackFwdButton = Button(" |-> ", command = {
             thread {
@@ -397,7 +396,7 @@ class MenuBuilder(
                 manvr3d.geometryHandler.clearSpotSelection()
                 manvr3d.geometryHandler.clearLinkSelection()
             }
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         val trackBwdButton = Button(" <-| ", command = {
             thread {
@@ -411,7 +410,7 @@ class MenuBuilder(
                 manvr3d.geometryHandler.clearSpotSelection()
                 manvr3d.geometryHandler.clearLinkSelection()
             }
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", trackAllButton, trackBwdButton, trackFwdButton)
 
@@ -420,39 +419,46 @@ class MenuBuilder(
             // If this returns a boolean, it indicates whether (controller) lensing was previously active
             // so we can restore the state later
             vrBase.attachLensToCell()
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         val resetLensBtn = Button("Reset lens", command = {
             vrBase.wantLensAtCell = false
             vrBase.isLensingActive = false
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", attachLensToCellBtn, resetLensBtn)
 
         val selectBranchBtn = Button("Select Branch", command = {
             geometryHandler.selectBranchFromSelection()
-        }, depressDelay = 250, textInFront = true)
+            vrBase.updateGraphView()
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         val markVerifiedBtn = Button("Mark Completed", command = {
             geometryHandler.markSelectionVerified()
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", selectBranchBtn, markVerifiedBtn)
 
         val hideUnselectedBtn = Button("Hide Unselected", command = {
             geometryHandler.hideUnselected()
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         val resetVisibilityBtn = Button("Reset Visibility", command = {
             geometryHandler.resetVisibility()
-        }, depressDelay = 250, textInFront = true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", hideUnselectedBtn, resetVisibilityBtn)
 
-        menu.addToggleButton("Tracking Menu", "Show Uncertainty", "Show Uncertainty",
+        val uncertaintyToggleBtn = ToggleButton("Show Uncertainty", "Show Uncertainty",
             command = { state ->
                 manvr3d.toggleUncertaintyColoring(state)
                 manvr3d.updateUI()
-            }, defaultState = manvr3d.showUncertainty)
+            }, default = manvr3d.showUncertainty, textInFront = true, grabable = false)
+
+        val graphToggleBtn = ToggleButton("Show Graph", "Hide Graph", command = { state ->
+            vrBase.graphViewer.visible = state
+        }, default = false, textInFront = true, grabable = false)
+
+        menu.addRow("Tracking Menu", uncertaintyToggleBtn, graphToggleBtn)
     }
 }
