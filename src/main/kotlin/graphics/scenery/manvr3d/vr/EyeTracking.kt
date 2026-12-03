@@ -42,6 +42,7 @@ import java.io.FileWriter
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.imageio.ImageIO
@@ -59,7 +60,8 @@ class EyeTracking(
     manvr3d: Manvr3dMain,
     geometryHandler: GeometryHandler,
     resolutionScale: Float = 1f,
-): CellTrackingBase(sciview, manvr3d, geometryHandler, resolutionScale) {
+    updateQueue: LinkedBlockingQueue<() -> Unit>,
+): CellTrackingBase(sciview, manvr3d, geometryHandler, updateQueue, resolutionScale) {
 
     lateinit var pupilTracker: PupilEyeTracker
     val calibrationTarget = Icosphere(0.02f, 2)

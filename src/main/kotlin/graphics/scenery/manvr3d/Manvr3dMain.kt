@@ -941,17 +941,17 @@ class Manvr3dMain: TimepointObserver {
 
             vrTracking = if (wantEyeTracking) {
                 // Try to establish a connection to the eyetrackers
-                val eyeTracking = EyeTracking(sciviewWin, this, geometryHandler, vrResolutionScale)
+                val eyeTracking = EyeTracking(sciviewWin, this, geometryHandler, vrResolutionScale, updateQueue)
                 if (eyeTracking.establishEyeTrackerConnection()) {
                     useEyeTracking = true
                     eyeTracking
                 } else {
                     // If connection failed, resort to default VR environment
                     useEyeTracking = false
-                    CellTrackingBase(sciviewWin, this, geometryHandler, vrResolutionScale)
+                    CellTrackingBase(sciviewWin, this, geometryHandler,  updateQueue, vrResolutionScale)
                 }
             } else {
-                CellTrackingBase(sciviewWin, this, geometryHandler, vrResolutionScale)
+                CellTrackingBase(sciviewWin, this, geometryHandler, updateQueue, vrResolutionScale)
             }
             sciviewWin.getSceneryRenderer()?.setRenderingQuality(RenderConfigReader.RenderingQuality.Low)
 

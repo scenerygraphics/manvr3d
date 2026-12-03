@@ -20,6 +20,7 @@ import sc.iview.SciView
 import graphics.scenery.manvr3d.analysis.HedgehogAnalysis.SpineGraphVertex
 import graphics.scenery.controls.behaviours.MultiButtonManager
 import graphics.scenery.controls.behaviours.ThumbstickMovement
+import graphics.scenery.controls.behaviours.VRGrab
 import graphics.scenery.controls.behaviours.VRTwoHandNodeTransform
 import graphics.scenery.controls.behaviours.VRGrabTheWorld
 import graphics.scenery.controls.behaviours.VRPress
@@ -35,6 +36,7 @@ import graphics.scenery.manvr3d.util.GeometryHandler
 import graphics.scenery.utils.TimepointObservable
 import graphics.scenery.manvr3d.util.SpineMetadata
 import graphics.scenery.manvr3d.util.CellTrackingButtonMapper
+import graphics.scenery.manvr3d.ui.GraphViewer
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import org.joml.Vector4f
@@ -43,10 +45,10 @@ import java.io.FileWriter
 import java.lang.Math
 import java.nio.file.Path
 import java.util.ArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
-import kotlin.time.DurationUnit
 
 /**
  * Base class for different VR cell tracking purposes. It includes functionality to add spines and edgehogs,
@@ -60,6 +62,7 @@ open class CellTrackingBase(
     open var sciview: SciView,
     open var manvr3d: Manvr3dMain,
     open var geometryHandler: GeometryHandler,
+    val updateQueue: LinkedBlockingQueue<() -> Unit>,
     val resolutionScale: Float = 1f
 ): TimepointObservable() {
     val logger by lazyLogger()
@@ -107,6 +110,8 @@ open class CellTrackingBase(
     val controllerColor = Vector3f(0.12f)
 
     lateinit var leftVRMenu: VRFloatingMenu
+
+    lateinit var graphViewer: GraphViewer
 
     var enableTrackingPreview = true
 
@@ -202,6 +207,11 @@ open class CellTrackingBase(
                             )
                             val menuBuilder = MenuBuilder(manvr3d, leftVRMenu)
                             menuBuilder.buildAll()
+
+                            graphViewer = GraphViewer(sciview, manvr3d.mastodon, hmd,
+                                cursor, sciview.camera, updateQueue, {
+                                    (it.boundingBox?.worldCenter ?: Vector3f()) + Vector3f(0.15f, 0.1f, -0.2f)
+                                })
 
                             onLeftHandReady()
                             leftVRMenu.hideAll()
@@ -357,6 +367,7 @@ open class CellTrackingBase(
             Quaternionf().rotateX(Math.toRadians(-45.0).toFloat()),
             { delta ->
                 leftVRMenu.grabber.nudgeHandlePosition(delta)
+                graphViewer.grabber.nudgeHandlePosition(delta)
             }
         )
 
@@ -414,6 +425,14 @@ open class CellTrackingBase(
             customTip = cursor.cursorPointer
         )
 
+        VRGrab.createAndSet(
+            sciview.currentScene,
+            hmd,
+            listOf(OpenXRHMD.OpenXRButton.Trigger),
+            listOf(TrackerRole.RightHand),
+            customTip = cursor.cursorPointer
+        )
+
         VRGrabTheWorld.createAndSet(
             sciview.currentScene,
             hmd,
@@ -422,6 +441,7 @@ open class CellTrackingBase(
             grabButtonManager,
             onDrag = { delta ->
                 leftVRMenu.grabber.nudgeHandlePosition(delta)
+                graphViewer.grabber.nudgeHandlePosition(delta)
             }
         )
 
@@ -545,19 +565,18 @@ open class CellTrackingBase(
 
     /** Thread for testing proximity of the cursor/pointer to the wrist menu.
      * Switches from cursor to pointer if the bounding spheres overlap. */
-    fun launchMenuPointerIntersectionThread() {
+    fun launchMenuPointerIntersectionThread() = thread {
         logger.info("Launched pointer menu intersection thread")
         while (sciview.running) {
             try {
-                if (::leftVRMenu.isInitialized && leftVRMenu.isMenuVisible) {
-                    if (cursor.cursorPointer.boundingBox != null && leftVRMenu.boundingBox != null) {
-                        val intersects = leftVRMenu.isCursorNear(cursor.getPosition(), 0.1f)
-                        // No need to call the switch logic every iteration, only when the state changes
-                        if (intersects != lastMenuProximity) {
-                            cursor.switchSphereAndPointer(wantPointer = intersects)
-                            lastMenuProximity = intersects
-                        }
-                    }
+                val pos = cursor.getPosition()
+                val nearMenu = ::leftVRMenu.isInitialized && leftVRMenu.isCursorNear(pos, 0.1f)
+                val nearGraph = ::graphViewer.isInitialized && graphViewer.visible &&
+                        graphViewer.grabber.isCursorNear(pos, 0.1f)
+                val near = nearMenu || nearGraph
+                if (near != lastMenuProximity) {
+                    cursor.switchSphereAndPointer(wantPointer = near)
+                    lastMenuProximity = near
                 }
             } catch (e: Exception) {
                 logger.warn("Menu intersection failed: ${e.message}")
@@ -572,6 +591,15 @@ open class CellTrackingBase(
             return Vector3f(it.spatial().position).add(hmd.getPosition())
         }
         return Vector3f()
+    }
+
+    fun updateGraphView() {
+        if (!::graphViewer.isInitialized || !graphViewer.visible) return
+        if (graphViewer.layoutSelection()) {
+            updateQueue.offer {
+                graphViewer.buildTree()
+            }
+        }
     }
 
     /** Samples a given [volume] from an [origin] point along a [direction].
