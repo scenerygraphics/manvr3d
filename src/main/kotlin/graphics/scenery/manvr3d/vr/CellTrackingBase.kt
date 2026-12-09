@@ -209,8 +209,14 @@ open class CellTrackingBase(
                             menuBuilder.buildAll()
 
                             graphViewer = GraphViewer(sciview, manvr3d.mastodon, hmd,
-                                cursor, sciview.camera, updateQueue, {
+                                cursor, sciview.camera, updateQueue,
+                                {
                                     (it.boundingBox?.worldCenter ?: Vector3f()) + Vector3f(0.15f, 0.1f, -0.2f)
+                                },
+                                {cursor.getPosition()},
+                                {cursor.showPointer},
+                                { tp ->
+                                    manvr3d.goToTimepoint(tp)
                                 })
 
                             onLeftHandReady()
@@ -405,6 +411,14 @@ open class CellTrackingBase(
         val trackCellsWithController = ControllerTrackBehaviour(this)
 
         mapper.bind(hmd, buttonMapper.CONTROLLER_TRACKING, trackCellsWithController)
+
+        val graphViewClick = ClickBehaviour { _, _ ->
+            if (!cursor.showPointer) {return@ClickBehaviour}
+            graphViewer.clickHovered()
+        }
+
+        mapper.bind(hmd, buttonMapper.CONTROLLER_TRACKING, graphViewClick)
+
         mapper.bind(hmd, "addDeleteReset", AddDeleteResetBehavior(this))
         mapper.bind(hmd, "select", DragSelectBehavior(this))
 
@@ -565,14 +579,20 @@ open class CellTrackingBase(
 
     /** Thread for testing proximity of the cursor/pointer to the wrist menu.
      * Switches from cursor to pointer if the bounding spheres overlap. */
-    fun launchMenuPointerIntersectionThread() = thread {
+    fun launchMenuPointerIntersectionThread() = thread(isDaemon = true) {
         logger.info("Launched pointer menu intersection thread")
         while (sciview.running) {
             try {
                 val pos = cursor.getPosition()
-                val nearMenu = ::leftVRMenu.isInitialized && leftVRMenu.isCursorNear(pos, 0.1f)
+
+                val threshold = if (lastMenuProximity) 0.08f else 0.04f
+
+                val nearMenu = ::leftVRMenu.isInitialized && leftVRMenu.isCursorNear(
+                    pos, if (lastMenuProximity) 0.12f else 0.1f)
                 val nearGraph = ::graphViewer.isInitialized && graphViewer.visible &&
-                        graphViewer.grabber.isCursorNear(pos, 0.1f)
+                        graphViewer.grabber.distanceToBox(
+                            graphViewer.grabber, graphViewer.boundingBox, pos) < threshold
+
                 val near = nearMenu || nearGraph
                 if (near != lastMenuProximity) {
                     cursor.switchSphereAndPointer(wantPointer = near)
@@ -750,6 +770,8 @@ open class CellTrackingBase(
         if (::thumbstickMovement.isInitialized) {
             thumbstickMovement.deregisterBehavior()
         }
+
+        graphViewer.stopHoverThread()
 
         logger.info("Cleaned up basic VR objects. Objects left: ${sciview.allSceneNodes.map { it.name }}")
 

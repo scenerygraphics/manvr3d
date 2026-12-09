@@ -4,20 +4,20 @@ import graphics.scenery.Camera
 import graphics.scenery.Icosphere
 import graphics.scenery.InstancedNode
 import graphics.scenery.Mesh
+import graphics.scenery.OrientedBoundingBox
 import graphics.scenery.ShaderMaterial
-import graphics.scenery.attribute.spatial.Spatial
 import graphics.scenery.controls.CursorTool
 import graphics.scenery.controls.OpenXRHMD
 import graphics.scenery.primitives.Cylinder
 import graphics.scenery.ui.GrabHandleElement
+import org.joml.Matrix4f
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import org.joml.Vector4f
 import org.mastodon.mamut.ProjectModel
 import sc.iview.SciView
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
-import kotlin.collections.set
+import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
 
@@ -29,13 +29,30 @@ class GraphViewer(
     private val camera: Camera?,
     val updateQueue: LinkedBlockingQueue<() -> Unit>,
     /** When positioning the menu, use the position provided by this callback. */
-    spawnPosition: (() -> Vector3f)?
+    spawnPosition: (() -> Vector3f)?,
+    /** Returns the cursor tip in world space, or null if unavailable. Polled by the hover thread. */
+    private val cursorWorldPosition: () -> Vector3f?,
+    /** Returns whether the cursor is near. Only performs hover checking if that is the case. */
+    private val isCursorNear: () -> Boolean,
+    /** Called with the spot's timepoint when the user clicks a spot. */
+    var onTimepointRequested: ((Int) -> Unit)? = null
 ) : Mesh("GraphViewer") {
 
     /** Panel size in local units. */
     var panelWidth = 0.3f
     var panelHeight = 0.4f
-    var maxColumnSpacing = 0.08f
+    val panelMargin = 0.03f
+
+    var maxColumnSpacing = 0.05f
+    /** Max distance between cursor and spot center (local units) to count as hover. */
+    var hoverDistance = 0.02f
+    var currentTpScale = 1.5f
+
+    private val selectedColor = Vector4f(1f, 0.25f, 0.25f, 1f)
+    private val currentTpColor = Vector4f(1f, 1f, 1f, 1f)
+    private val defaultSpotColor = Vector4f(0.7f, 0.7f, 0.7f, 1f)
+    var hoverColor = Vector4f(0.95f, 0.5f, 0.5f, 1f)
+    private val linkColor = Vector4f(0.8f, 0.8f, 0.8f, 1f)
 
     val spotPool: MutableList<InstancedNode.Instance> = ArrayList(500)
     val linkPool: MutableList<InstancedNode.Instance> = ArrayList(500)
@@ -46,15 +63,25 @@ class GraphViewer(
     val sphere = Icosphere(1f, 2)
     val cylinder = Cylinder(1f, 1f, 6, true, true)
 
-    /** Allows finding a spot instance based on a spot pool index. */
-    private val spotToInstanceMap = ConcurrentHashMap<Int, InstancedNode.Instance>()
-    /** Allows finding a spot pool index based on a spot instance. */
-    private val instanceToSpotMap = ConcurrentHashMap<InstancedNode.Instance, Int>()
+    /** Timepoint of the main view. Setting it only restyles, it never navigates. */
+    var currentTp = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            if (visible) {
+                requestStyleRefresh()
+            }
+        }
+
+    @Volatile private var hoveredSpotId: Int? = null
+    private var hoverThread: Thread? = null
 
     /** One spot (= one timepoint) inside a branch. [id] is the Mastodon internalPoolIndex. */
     class SpotNode(val id: Int, val tp: Int) {
         val pos = Vector3f()
         var inst: InstancedNode.Instance? = null
+        /** Read by the instance's Color property on every buffer push. */
+        val color = Vector4f(1f)
     }
 
     override var visible = false
@@ -80,10 +107,14 @@ class GraphViewer(
 
     class TreeSnapshot(
         val root: BranchNode,
-        val selectedSpotId: Int,
-        val tpSpacing: Float,
-        val colSpacing: Float
-    )
+        val spotsById: Map<Int, SpotNode>,
+        initialSelection: Int,
+        tpSpacing: Float,
+        colSpacing: Float
+    ) {
+        @Volatile var selectedSpotId = initialSelection
+        val spotRadius = min(min(tpSpacing, colSpacing) * 0.25f, 0.005f)
+    }
 
     @Volatile var snapshot: TreeSnapshot? = null
         private set
@@ -94,22 +125,27 @@ class GraphViewer(
         hmd = hmd,
         camera = camera,
         spawnPosition = spawnPosition,
-        dragCallback = { node ->
-            logger.info("updating graph viewer position")
-            pushInstanceTransforms()
-        }
+        dragCallback = { pushInstanceTransforms() },
+        nudgeCallback = { pushInstanceTransforms() }
     )
 
     init {
         grabber.visible = false
+        generateBoundingBox()
     }
 
     private fun changeVisibility(visible: Boolean) {
         logger.info("Changing graph viewer visibility to $visible")
         grabber.visible = visible
         if (!visible) {
+            hoveredSpotId = null
             return
         }
+        if (hoverThread == null) {
+            startHoverThread()
+        }
+        // Try to build a graph if a spot is currently selected
+        syncWithSelection()
         // Regenerate this bounding box to be safe
         generateBoundingBox()
         grabber.spatial {
@@ -120,16 +156,49 @@ class GraphViewer(
         pushInstanceTransforms()
     }
 
+    /** Needs to be hooked up to Mastodon's selection listener. Restyles if the selected spot is
+     * already part of the tree, rebuilds the tree otherwise. */
+    fun onSelectionChanged() {
+        if (!visible) return
+        updateQueue.offer {
+            val selectedId = selectedSpotId() ?: return@offer
+            val currentSnapshot = snapshot
+            if (currentSnapshot != null && selectedId in currentSnapshot.spotsById) {
+                currentSnapshot.selectedSpotId = selectedId
+                refreshStyles()
+            } else {
+                syncWithSelection()
+            }
+        }
+    }
+
+    /** Selects the hovered spot in Mastodon and requests a jump to its timepoint.
+     * Needs to be called from the controller's click behavior.
+     * @return true if a spot was hovered and the click was consumed. */
+    fun clickHovered(): Boolean {
+        val spotId = hoveredSpotId ?: return false
+        val spot = snapshot?.spotsById?.get(spotId) ?: return false
+        selectInMastodon(spotId)
+        onTimepointRequested?.invoke(spot.tp)
+        currentTp = spot.tp
+        return true
+    }
+
+    fun stopHoverThread() {
+        hoverThread?.interrupt()
+        hoverThread = null
+    }
+
     /** Reads the current selection from Mastodon, extracts the whole lineage tree it belongs to
      * and computes the 2D layout. Keeps the old snapshot if nothing is selected.
      * @return true if a new snapshot was created. */
     fun layoutSelection(): Boolean {
         val graph = mastodon.model.graph
         graph.lock.readLock().lock()
-        val (root, selId) = try {
-            val selId = selectedSpotId() ?: return false
-            val rootId = findRootId(selId)
-            collectBranch(rootId, null, HashSet()) to selId
+        val (root, selectedId) = try {
+            val selectedId = selectedSpotId() ?: return false
+            val rootId = findRootId(selectedId)
+            collectBranch(rootId, null, HashSet()) to selectedId
         } finally {
             graph.lock.readLock().unlock()
         }
@@ -143,79 +212,192 @@ class GraphViewer(
         val tpSpacing = panelHeight / max(1, tpMax - tpMin)
         val colSpacing = min(panelWidth / max(1, leafCount - 1), maxColumnSpacing)
         val xOffset = (leafCount - 1) / 2f
-        val margin = 0.03f
+
+        val spotsById = HashMap<Int, SpotNode>()
         root.walk { branch ->
             val x = (branch.column - xOffset) * colSpacing
             branch.spots.forEach { spot ->
-                spot.pos.set(x, panelHeight + margin - (spot.tp - tpMin) * tpSpacing, 0f)
+                spot.pos.set(x, panelHeight + panelMargin - (spot.tp - tpMin) * tpSpacing, 0f)
+                spotsById[spot.id] = spot
             }
         }
-        snapshot = TreeSnapshot(root, selId, tpSpacing, colSpacing)
+        snapshot = TreeSnapshot(root, spotsById, selectedId, tpSpacing, colSpacing)
         logger.info("Layouted a branch graph")
         return true
     }
 
-    /** Turns the current [snapshot] into instanced geometry. Should run oon the scene update thread/queue. */
+    /** Turns the current [snapshot] into instanced geometry. Should run on the scene update thread/queue. */
     fun buildTree() {
-        val snap = snapshot ?: return
-        if (spotInstancer == null) initInstancers()
+        val currentSnapshot = snapshot ?: return
+        if (spotInstancer == null || linkInstancer == null) {
+            initInstancers()
+        }
         val spots = spotInstancer!!
         val links = linkInstancer!!
-        spotToInstanceMap.clear()
-        instanceToSpotMap.clear()
-        val spotRadius = min(snap.tpSpacing, snap.colSpacing) * 0.35f
-        val linkRadius = spotRadius * 0.4f
-        val selectedColor = Vector4f(1f, 0.25f, 0.25f, 1f)
-        val defaultColor = Vector4f(1f)
-        var s = 0
-        var l = 0
-        snap.root.walk { b ->
-            b.spots.forEachIndexed { i, sn ->
-                val inst = obtain(spotPool, spots, s++)
+        val linkRadius = currentSnapshot.spotRadius * 0.5f
+        var spotIndex = 0
+        var linkIndex = 0
+        currentSnapshot.root.walk { branch ->
+            branch.spots.forEachIndexed { index, spot ->
+                val inst = obtain(spotPool, spots, spotIndex++)
                 inst.spatial {
-                    position = Vector3f(sn.pos)
-                    scale = Vector3f(spotRadius)
+                    position = Vector3f(spot.pos)
                     needsUpdate = true
                 }
-                val col = if (sn.id == snap.selectedSpotId) selectedColor else defaultColor
-                inst.instancedProperties["Color"] = { col }
-                sn.inst = inst
-                spotToInstanceMap[sn.id] = inst
-                instanceToSpotMap[inst] = sn.id
-                if (i > 0) {
-                    placeLink(
-                        obtain(linkPool, links, l++),
-                        b.spots[i - 1].pos, sn.pos, linkRadius
-                    )
+                // Bound once, styling only mutates spot.color afterwards
+                inst.instancedProperties["Color"] = { spot.color }
+                spot.inst = inst
+                if (index > 0) {
+                    placeLink(obtain(linkPool, links, linkIndex++),
+                        branch.spots[index - 1].pos, spot.pos, linkRadius)
                 }
             }
             // Division link from the parent's last spot to this branch's first spot
-            b.parent?.let { p ->
-                placeLink(
-                    obtain(linkPool, links, l++),
-                    p.spots.last().pos,
-                    b.spots.first().pos,
-                    linkRadius
-                )
+            branch.parent?.let { parent ->
+                placeLink(obtain(linkPool, links, linkIndex++),
+                    parent.spots.last().pos, branch.spots.first().pos, linkRadius)
             }
         }
-        for (i in s until spotPool.size) spotPool[i].visible = false
-        for (i in l until linkPool.size) linkPool[i].visible = false
-        pushInstanceTransforms()
+        for (index in spotIndex until spotPool.size) spotPool[index].visible = false
+        for (index in linkIndex until linkPool.size) linkPool[index].visible = false
+        refreshStyles()
         generateBoundingBox()
         logger.info("Built a branch graph")
     }
 
-    /** Selected vertex first, then the source of a selected edge, then the focused vertex. */
+    /** Hides all geometry and drops the snapshot, so the hover and click paths become no-ops. */
+    fun clearTree() {
+        snapshot = null
+        hoveredSpotId = null
+        spotPool.forEach { it.visible = false }
+        linkPool.forEach { it.visible = false }
+        pushInstanceTransforms()
+    }
+
+    fun onGraphChanged() {
+        if (visible) syncWithSelection()
+    }
+
+    /** Mirrors the current Mastodon selection: builds the tree if something is selected, clears it otherwise. */
+    private fun syncWithSelection() {
+        updateQueue.offer {
+            if (layoutSelection()) {
+                buildTree()
+            } else {
+                clearTree()
+            }
+        }
+    }
+
+    /** Recomputes color and scale of all spots from selection, current timepoint and hover state,
+     * then pushes the buffers. No relayout, no Mastodon access. */
+    fun refreshStyles() {
+        val currentSnapshot = snapshot ?: return
+        val hovered = hoveredSpotId
+        for (spot in currentSnapshot.spotsById.values) {
+            val inst = spot.inst ?: continue
+            val isCurrentTp = spot.tp == currentTp
+            val baseColor = when {
+                spot.id == currentSnapshot.selectedSpotId -> selectedColor
+                isCurrentTp -> currentTpColor
+                else -> defaultSpotColor
+            }
+            spot.color.set(baseColor)
+            if (spot.id == hovered) {
+                spot.color.set(hoverColor)
+            }
+            inst.spatial {
+                scale = Vector3f(currentSnapshot.spotRadius * if (isCurrentTp) currentTpScale else 1f)
+                needsUpdate = true
+            }
+        }
+        pushInstanceTransforms()
+    }
+
+    private fun requestStyleRefresh() {
+        updateQueue.offer { refreshStyles() }
+    }
+
+    private fun startHoverThread() {
+        hoverThread = thread(isDaemon = true, name = "GraphViewerHover") {
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    if (visible && isCursorNear()) {
+                        updateHover()
+                        Thread.sleep(30)
+                    } else {
+                        Thread.sleep(200)
+                    }
+                }
+            } catch (_: InterruptedException) {
+                // shutting down
+            }
+        }
+    }
+
+    /** Finds the spot closest to the cursor in the grabber's local space. */
+    private fun updateHover() {
+        val currentSnapshot = snapshot ?: return
+        val cursorWorld = cursorWorldPosition()
+        if (cursorWorld == null) {
+            setHovered(null)
+            return
+        }
+        val cursorLocal = Matrix4f(grabber.spatial().world).invert().transformPosition(Vector3f(cursorWorld))
+        val maxDistanceSquared = hoverDistance * hoverDistance
+        var closestId: Int? = null
+        var closestDistanceSquared = maxDistanceSquared
+        for (spot in currentSnapshot.spotsById.values) {
+            val distanceSquared = spot.pos.distanceSquared(cursorLocal)
+            if (distanceSquared < closestDistanceSquared) {
+                closestDistanceSquared = distanceSquared
+                closestId = spot.id
+            }
+        }
+        setHovered(closestId)
+    }
+
+    private fun setHovered(spotId: Int?) {
+        if (spotId == hoveredSpotId) return
+        hoveredSpotId = spotId
+        requestStyleRefresh()
+    }
+
+    private fun selectInMastodon(spotId: Int) {
+        val graph = mastodon.model.graph
+        val spotRef = graph.vertexRef()
+        graph.lock.readLock().lock()
+        try {
+            val spot = graph.graphIdBimap.getVertex(spotId, spotRef)
+            val selection = mastodon.selectionModel
+            // Pause so listeners fire once instead of twice (clear + select)
+            selection.pauseListeners()
+            try {
+                selection.clearSelection()
+                selection.setSelected(spot, true)
+            } finally {
+                selection.resumeListeners()
+            }
+            mastodon.focusModel.focusVertex(spot)
+        } finally {
+            graph.lock.readLock().unlock()
+            graph.releaseRef(spotRef)
+        }
+    }
+
+    /** Selected vertex first, then the source of a selected edge, then the focused vertex.
+     * Takes the read lock itself; it's reentrant, so calling this while already holding it is fine. */
     private fun selectedSpotId(): Int? {
         val graph = mastodon.model.graph
         val ref = graph.vertexRef()
+        graph.lock.readLock().lock()
         try {
-            val sel = mastodon.selectionModel
-            if (!sel.selectedVertices.isEmpty()) return sel.selectedVertices.iterator().next().internalPoolIndex
-            if (!sel.selectedEdges.isEmpty()) return sel.selectedEdges.iterator().next().getSource(ref).internalPoolIndex
+            val selection = mastodon.selectionModel
+            if (!selection.selectedVertices.isEmpty()) return selection.selectedVertices.first().internalPoolIndex
+            if (!selection.selectedEdges.isEmpty()) return selection.selectedEdges.first().getSource(ref).internalPoolIndex
             return mastodon.focusModel.getFocusedVertex(ref)?.internalPoolIndex
         } finally {
+            graph.lock.readLock().unlock()
             graph.releaseRef(ref)
         }
     }
@@ -224,21 +406,21 @@ class GraphViewer(
      * On merges this follows the first parent only. */
     private fun findRootId(spotId: Int): Int {
         val graph = mastodon.model.graph
-        val a = graph.vertexRef()
-        val b = graph.vertexRef()
+        val currentRef = graph.vertexRef()
+        val scratchRef = graph.vertexRef()
         try {
-            var cur = graph.graphIdBimap.getVertex(spotId, a)
-            var other = b
-            while (cur.incomingEdges().size() > 0) {
-                cur.incomingEdges().iterator().next().getSource(other)
-                val tmp = cur
-                cur = other
-                other = tmp
+            var current = graph.graphIdBimap.getVertex(spotId, currentRef)
+            var scratch = scratchRef
+            while (current.incomingEdges().size() > 0) {
+                current.incomingEdges().first().getSource(scratch)
+                val previous = current
+                current = scratch
+                scratch = previous
             }
-            return cur.internalPoolIndex
+            return current.internalPoolIndex
         } finally {
-            graph.releaseRef(a)
-            graph.releaseRef(b)
+            graph.releaseRef(currentRef)
+            graph.releaseRef(scratchRef)
         }
     }
 
@@ -246,56 +428,58 @@ class GraphViewer(
      * Works on IDs between steps because Mastodon refs are reused proxies. */
     private fun collectBranch(startId: Int, parent: BranchNode?, visited: MutableSet<Int>): BranchNode {
         val graph = mastodon.model.graph
-        val a = graph.vertexRef()
-        val b = graph.vertexRef()
+        val currentRef = graph.vertexRef()
+        val nextRef = graph.vertexRef()
         val branch = BranchNode(parent)
         val childStarts = mutableListOf<Pair<String, Int>>()
         try {
-            var cur = graph.graphIdBimap.getVertex(startId, a)
-            var next = b
+            var current = graph.graphIdBimap.getVertex(startId, currentRef)
+            var next = nextRef
             while (true) {
-                visited += cur.internalPoolIndex
-                branch.spots += SpotNode(cur.internalPoolIndex, cur.timepoint)
-                val out = cur.outgoingEdges()
-                if (out.size() == 1) {
-                    out.iterator().next().getTarget(next)
+                visited += current.internalPoolIndex
+                branch.spots += SpotNode(current.internalPoolIndex, current.timepoint)
+                val outgoing = current.outgoingEdges()
+                if (outgoing.size() == 1) {
+                    outgoing.first().getTarget(next)
                     if (next.incomingEdges().size() == 1 && next.internalPoolIndex !in visited) {
-                        val tmp = cur; cur = next; next = tmp
+                        val previous = current
+                        current = next
+                        next = previous
                         continue
                     }
                 }
                 // Division, merge target or track end: remember the children and stop this branch
-                out.forEach { e ->
-                    e.getTarget(next)
+                outgoing.forEach { edge ->
+                    edge.getTarget(next)
                     if (next.internalPoolIndex !in visited) childStarts += next.label to next.internalPoolIndex
                 }
                 break
             }
         } finally {
-            graph.releaseRef(a)
-            graph.releaseRef(b)
+            graph.releaseRef(currentRef)
+            graph.releaseRef(nextRef)
         }
         // Deterministic left/right order. TODO: sort by something more meaningful (position, tag)
         childStarts.sortWith(compareBy({ it.first }, { it.second }))
-        for ((_, id) in childStarts) {
-            if (id in visited) continue // already reached through a sibling (merge)
-            branch.children += collectBranch(id, branch, visited)
+        for ((_, childId) in childStarts) {
+            if (childId in visited) continue // already reached through a sibling (merge)
+            branch.children += collectBranch(childId, branch, visited)
         }
         return branch
     }
 
-    private fun assignColumns(b: BranchNode, counter: IntArray) {
-        if (b.children.isEmpty()) {
-            b.column = (counter[0]++).toFloat()
+    private fun assignColumns(branch: BranchNode, leafCounter: IntArray) {
+        if (branch.children.isEmpty()) {
+            branch.column = (leafCounter[0]++).toFloat()
             return
         }
-        b.children.forEach { assignColumns(it, counter) }
-        b.column = (b.children.first().column + b.children.last().column) / 2f
+        branch.children.forEach { assignColumns(it, leafCounter) }
+        branch.column = (branch.children.first().column + branch.children.last().column) / 2f
     }
 
     private fun initInstancers() {
         listOf(sphere, cylinder).forEach { mesh ->
-            mesh.setMaterial(ShaderMaterial.Companion.fromFiles("DeferredInstancedColor.vert", "DeferredInstancedColor.frag")) {
+            mesh.setMaterial(ShaderMaterial.fromFiles("DeferredInstancedColor.vert", "DeferredInstancedColor.frag")) {
                 diffuse = Vector3f(1f)
                 ambient = Vector3f(1f)
                 specular = Vector3f(0f)
@@ -309,7 +493,7 @@ class GraphViewer(
         }
         linkInstancer = InstancedNode(cylinder).apply {
             name = "GraphViewerLinks"
-            instancedProperties["Color"] = { Vector4f(0.8f, 0.8f, 0.8f, 1f) }
+            instancedProperties["Color"] = { linkColor }
         }
         grabber.addChild(spotInstancer!!)
         grabber.addChild(linkInstancer!!)
@@ -325,8 +509,11 @@ class GraphViewer(
         linkInstancer?.updateInstanceBuffers()
     }
 
-
-    private fun obtain(pool: MutableList<InstancedNode.Instance>, instancer: InstancedNode, index: Int): InstancedNode.Instance {
+    private fun obtain(
+        pool: MutableList<InstancedNode.Instance>,
+        instancer: InstancedNode,
+        index: Int
+    ): InstancedNode.Instance {
         val inst = if (index < pool.size) pool[index] else instancer.addInstance().also {
             it.parent = grabber
             pool += it
@@ -337,16 +524,26 @@ class GraphViewer(
 
     /** Places a unit cylinder (base at origin, extending along +Y) between [from] and [to]. */
     private fun placeLink(inst: InstancedNode.Instance, from: Vector3f, to: Vector3f, radius: Float) {
-        val dir = Vector3f(to).sub(from)
-        val len = dir.length()
+        val direction = Vector3f(to).sub(from)
+        val length = direction.length()
         inst.spatial {
             position = Vector3f(from)
-            rotation = Quaternionf().rotationTo(Vector3f(0f, 1f, 0f), dir.normalize())
-            scale = Vector3f(radius, len, radius)
+            rotation = Quaternionf().rotationTo(Vector3f(0f, 1f, 0f), direction.normalize())
+            scale = Vector3f(radius, length, radius)
             needsUpdate = true
         }
-        inst.instancedProperties["Color"] = { Vector4f(0.8f, 0.8f, 0.8f, 1f) }
+        inst.instancedProperties["Color"] = { linkColor }
     }
 
+    override fun generateBoundingBox(includeChildren: Boolean): OrientedBoundingBox {
+        val padding = 0.02f
+
+        boundingBox = OrientedBoundingBox(
+            this,
+            -panelWidth / 2f - padding, panelMargin - padding, -padding,
+            panelWidth / 2f + padding, panelMargin + panelHeight + padding, padding
+        )
+        return boundingBox!!
+    }
 
 }

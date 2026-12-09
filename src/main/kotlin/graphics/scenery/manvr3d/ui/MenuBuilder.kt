@@ -430,7 +430,6 @@ class MenuBuilder(
 
         val selectBranchBtn = Button("Select Branch", command = {
             geometryHandler.selectBranchFromSelection()
-            vrBase.updateGraphView()
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         val markVerifiedBtn = Button("Mark Completed", command = {
