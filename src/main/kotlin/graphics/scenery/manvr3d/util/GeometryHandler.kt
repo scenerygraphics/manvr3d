@@ -306,9 +306,6 @@ class GeometryHandler(
                 else -> inst.setBaseSpotColor(spot, threshold, manvr3d.currentColorizer)
             }
         }
-        // derived cache for the edit behaviors, only ever written here
-        manvr3d.selectedSpotInstances.clear()
-        manvr3d.selectedSpotInstances.addAll(selectedInstances)
         mastodonData.model.graph.releaseRef(focusRef)
     }
 
@@ -789,37 +786,23 @@ class GeometryHandler(
         addOnly: Boolean,
         visualScale: Float = 1f
     ): Pair<Spot?, Boolean> {
-            val start = TimeSource.Monotonic.markNow()
-            val localPos = manvr3d.sciviewToMastodonCoords(pos)
-            val localRadius = manvr3d.sciviewToMastodonScale().max() * radius * visualScale
-            val spots = findSpotsInRange(timepoint, localPos, localRadius, visualScale, true)
-            // only proceed if we found at least one spot
-            if (spots.isNotEmpty()) {
-                spots.forEach { spot ->
-                    if (mastodonData.selectionModel.isSelected(spot) && !addOnly) {
-                        // if the spot is already selected, and we have a click event, deselect it
-                        deselectSpot(spot)
-                    } else {
-                        selectSpot(spot)
-                    }
-                }
-                logger.debug("Selecting spots in range took ${TimeSource.Monotonic.markNow() - start}")
-                refreshSelectionColors()
-                // Return the first spot if we found one
-                return Pair(spots.firstOrNull(), true)
-            } else {
-                // Only clear the selection if no drag select behavior is currently active
-                if (!addOnly) {
-                    // Only clear and notify if there's actually something selected
-                    if (manvr3d.selectedSpotInstances.isNotEmpty() || mastodonData.selectionModel.selectedVertices.isNotEmpty()) {
-                        clearSpotSelection()
-                        refreshSelectionColors()
-                    }
-                }
+        val start = TimeSource.Monotonic.markNow()
+        val localPos = manvr3d.sciviewToMastodonCoords(pos)
+        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius * visualScale
+        val spots = findSpotsInRange(timepoint, localPos, localRadius, visualScale, true)
 
-                return Pair(spots.firstOrNull(), false)
-            }
+        if (!addOnly) {
+            // If we found nothing, this still clears the selection
+            clearSpotSelection(false)
         }
+        spots.forEach { spot ->
+            selectSpot(spot)
+        }
+        logger.debug("Selecting spots in range took ${TimeSource.Monotonic.markNow() - start}")
+        manvr3d.vrTracking.graphViewer.onSelectionChanged()
+        refreshSelectionColors()
+        return Pair(spots.firstOrNull(), spots.isNotEmpty())
+    }
 
     /** Search for edges within a [radius] around [pos]. If [addOnly] is true, new edges will be added to the selection,
      * otherwise old selections will be cleared when a new selection event occurs. */
@@ -850,10 +833,6 @@ class GeometryHandler(
             } else {
                 selectLink(linkNode)
             }
-        }
-        // Clicking away clears the selection, but only on click events, not with drag
-        if (!anyHit && !addOnly) {
-            manvr3d.selectedLinkNodes.forEach { deselectLink(it) }
         }
         refreshSelectionColors()
 
@@ -916,8 +895,7 @@ class GeometryHandler(
         }
     }
 
-    fun clearSpotSelection() {
-        manvr3d.selectedSpotInstances.clear()
+    fun clearSpotSelection(updateColors: Boolean = true) {
         mastodonData.focusModel.focusVertex(null)
         mastodonData.selectionModel.clearSelection()
         mastodonData.highlightModel.clearHighlight()
@@ -927,11 +905,12 @@ class GeometryHandler(
                 it.mapper.updateLabel(it.ADD_DELETE_RESET, "Add", it.defaultColor)
             }
         }
-        refreshSelectionColors()
+        if (updateColors) {
+            refreshSelectionColors()
+        }
     }
 
     fun clearLinkSelection() {
-        manvr3d.selectedLinkNodes.clear()
         mastodonData.selectionModel.clearSelection()
         mastodonData.highlightModel.clearHighlight()
         if (manvr3d.isVRactive) {
@@ -1356,10 +1335,6 @@ class GeometryHandler(
         val selection = mastodonData.selectionModel
         val selected = links.filter { selection.isSelected(it.link) }
         selected.forEach { it.instance.instancedProperties["Color"] = { selectedColor } }
-        if (linkList == null) {
-            manvr3d.selectedLinkNodes.clear()
-            manvr3d.selectedLinkNodes.addAll(selected)
-        }
 
         val end = TimeSource.Monotonic.markNow()
         if (updateBuffers) {
