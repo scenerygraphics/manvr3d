@@ -132,9 +132,9 @@ class Manvr3dMain: TimepointObserver {
     var isVolumeAutoAdjust = false
     val sceneScale: Float = 10f
     // keep track of the currently selected spots globally so that edit behaviors can access it
-    var selectedSpotInstances = CopyOnWriteArrayList<InstancedNode.Instance>()
+//    var selectedSpotInstances = CopyOnWriteArrayList<InstancedNode.Instance>()
     // Same with links
-    var selectedLinkNodes = CopyOnWriteArrayList<GeometryHandler.LinkNode>()
+//    var selectedLinkNodes = CopyOnWriteArrayList<GeometryHandler.LinkNode>()
 
     // the event watcher for BDV, needed here for the lock handling to prevent BDV from
     // triggering the event watcher while a spot is edited in Sciview
@@ -640,6 +640,9 @@ class Manvr3dMain: TimepointObserver {
                 geometryHandler.invalidateRadii()
                 geometryHandler.showInstancedLinks()
                 geometryHandler.showInstancedSpots(currentTimepoint, currentColorizer)
+                if (::vrTracking.isInitialized) {
+                    vrTracking.graphViewer.onGraphChanged()
+                }
             },
             {
                 logger.info("ColoringProcessor was triggered")
@@ -650,6 +653,9 @@ class Manvr3dMain: TimepointObserver {
             },
             {
                 geometryHandler.refreshSelectionColors()
+                if (::vrTracking.isInitialized) {
+                    vrTracking.graphViewer.onSelectionChanged()
+                }
             },
             mastodon,
             this,
@@ -864,7 +870,7 @@ class Manvr3dMain: TimepointObserver {
     /** Merge the currently selected spots and then update the scene geometry. */
     fun mergeSelectionAndUpdate() {
         val spots = RefCollections.createRefList(mastodon.model.graph.vertices())
-        spots.addAll(selectedSpotInstances.map { geometryHandler.findSpotFromInstance(it) }.distinct())
+        spots.addAll(mastodon.selectionModel.selectedVertices.filter { it.timepoint == currentTimepoint }.distinct())
         geometryHandler.mergeSpots(spots)
         fileLogger.incrementMerge()
         recordVREditEvent("Merge Selection")
@@ -1001,6 +1007,9 @@ class Manvr3dMain: TimepointObserver {
         })
         updateBdvTimepointFromSciview(currentTimepoint)
         goToTimepoint(currentTimepoint)
+        if (::vrTracking.isInitialized) {
+            vrTracking.graphViewer.currentTp = timepoint
+        }
     }
 
     /** Quickly flashes the volume's bounding grid to indicate the borders of the volume. */
