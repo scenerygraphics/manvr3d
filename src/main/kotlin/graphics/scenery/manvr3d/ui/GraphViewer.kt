@@ -250,7 +250,7 @@ class GraphViewer(
             }
         }
         snapshot = TreeSnapshot(root, spotsById, selectedId, tpSpacing, colSpacing)
-        logger.info("Layouted a branch graph")
+        logger.debug("Layouted a branch graph")
         return true
     }
 
@@ -290,7 +290,7 @@ class GraphViewer(
         for (index in linkIndex until linkPool.size) linkPool[index].visible = false
         refreshStyles()
         generateBoundingBox()
-        logger.info("Built a branch graph")
+        logger.debug("Built a branch graph")
     }
 
     /** Hides all geometry and drops the snapshot, so the hover and click paths become no-ops. */

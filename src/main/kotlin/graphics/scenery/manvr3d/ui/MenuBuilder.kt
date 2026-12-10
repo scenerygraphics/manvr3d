@@ -8,6 +8,7 @@ import graphics.scenery.ui.ToggleButton
 import graphics.scenery.ui.VRFloatingMenu
 import graphics.scenery.utils.lazyLogger
 import org.joml.Vector3f
+import org.mastodon.collection.RefCollections
 import kotlin.concurrent.thread
 import kotlin.time.DurationUnit
 
@@ -414,7 +415,6 @@ class MenuBuilder(
 
         menu.addRow("Tracking Menu", trackAllButton, trackBwdButton, trackFwdButton)
 
-
         val attachLensToCellBtn = Button("Lens to cell", command = {
             // If this returns a boolean, it indicates whether (controller) lensing was previously active
             // so we can restore the state later
@@ -447,6 +447,17 @@ class MenuBuilder(
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", hideUnselectedBtn, resetVisibilityBtn)
+
+        val deleteUpwardBtn = Button("<-X Del", command = {
+            geometryHandler.deleteDirectionalAndUpdate(false)
+        }, depressDelay = 250, textInFront = true, grabable = false)
+
+        val deleteDownwardBtn = Button("Del X->", command = {
+            geometryHandler.deleteDirectionalAndUpdate(true)
+        }, depressDelay = 250, textInFront = true, grabable = false)
+
+        menu.addRow("Tracking Menu", deleteUpwardBtn, deleteDownwardBtn)
+
 
         val uncertaintyToggleBtn = ToggleButton("Show Uncertainty", "Show Uncertainty",
             command = { state ->

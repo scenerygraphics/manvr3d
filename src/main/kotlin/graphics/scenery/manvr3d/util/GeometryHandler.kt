@@ -257,8 +257,6 @@ class GeometryHandler(
         val pos = FloatArray(3)
         var index = 0
 
-        val filter = visibleFilter
-
         for (spot in visibleSpots) {
             if (!isShown(spot)) continue
             // reuse a spot instance from the pool if the pool is large enough
@@ -511,7 +509,6 @@ class GeometryHandler(
         }
         return true
     }
-
 
     val VERIFIED_SET = "Status"
     val VERIFIED_TAG = "Completed"
@@ -873,7 +870,7 @@ class GeometryHandler(
         // Traverse all selected spots, gather the branch of them only if they weren't traversed yet
         seeds.forEach { spot ->
             if (!branch.contains(spot)) {
-                branch.addAll(gatherBranch(spot))
+                branch.addAll(gatherLineage(spot))
             }
         }
 
@@ -930,6 +927,31 @@ class GeometryHandler(
             }
         }
         refreshSelectionColors()
+    }
+
+    /** Delete this spot and everything before or after it, depending on [downward]. Ancestors are only deleted
+     * until the next encountered division. Descendants are deleted including child branches. */
+    fun deleteDirectionalAndUpdate(downward: Boolean) {
+        val graph = manvr3d.mastodon.model.graph
+        val selected = mastodonData.selectionModel.selectedVertices
+        val spotList = RefCollections.createRefSet(graph.vertices())
+        val spotRef = graph.vertexRef()
+        selected.forEach { spot ->
+            spotRef.refTo(spot)
+            val list = if (!downward) {
+                gatherAncestorsUntilDivision(spot)
+            } else {
+                gatherDescendants(spot)
+            }
+            list.forEach { s ->
+                if (s !in spotList) {
+                    spotList.add(s)
+                }
+            }
+        }
+        graph.releaseRef(spotRef)
+        deleteSpots(spotList)
+        graph.notifyGraphChanged()
     }
 
     /** Takes the given spot that was already moved in the BDV window and moves it in Sciview.
@@ -1478,7 +1500,7 @@ class GeometryHandler(
                     // Perform a recursive forward and backward search for each selected spot
                     // This deletes all branches connected to the selected spot(s)
                     selectedSpots.forEach {
-                        spotList.addAll(gatherBranch(it))
+                        spotList.addAll(gatherLineage(it))
                     }
                     mastodonData.model.graph.lock.writeLock().lock()
                     spotList.distinct().forEach {
@@ -1533,7 +1555,7 @@ class GeometryHandler(
                     selectedEdges.forEach { edge ->
                         if (!selectedSpots.contains(edge.source)) {
                             logger.debug("Adding spots to the list from edge ${edge.internalPoolIndex}")
-                            selectedSpots.addAll(gatherBranch(edge.source))
+                            selectedSpots.addAll(gatherLineage(edge.source))
                         }
                     }
                     selectedSpots.forEach {
@@ -1558,34 +1580,64 @@ class GeometryHandler(
         }
     }
 
-    /** Recursively traverse every sub-branch connected to a spot. Returns a list of all spots that are connected
-     * to the spot. */
-    fun gatherBranch(spot: Spot): List<Spot> {
-        val spotList = mutableListOf<Spot>()
-        val spotRef = mastodonData.model.graph.vertexRef()
-        spotRef.refTo(spot)
-        // Add the actual spot to the list first
-        spotList.add(spotRef)
-
-        fun forwardSearch(s: Spot) {
-            s.outgoingEdges().forEach {
-                spotList.add(it.target)
-                forwardSearch(it.target)
-            }
+    /** Root of the track containing [start]. Follows the first parent on merges. */
+    private fun findRoot(start: Spot, ref: Spot): Spot {
+        val graph = mastodonData.model.graph
+        val parentRef = graph.vertexRef()
+        ref.refTo(start)
+        while (ref.incomingEdges().size() > 0) {
+            ref.incomingEdges().first().getSource(parentRef)
+            ref.refTo(parentRef)
         }
-
-        fun backwardSearch(s: Spot) {
-            s.incomingEdges().forEach {
-                spotList.add(it.source)
-                backwardSearch(it.source)
-            }
-        }
-
-        forwardSearch(spotRef)
-        backwardSearch(spotRef)
-        return spotList
+        graph.releaseRef(parentRef)
+        return ref
     }
 
+    /** [start] and everything below it, including all sub-branches. */
+    fun gatherDescendants(start: Spot): RefSet<Spot> {
+        val graph = mastodonData.model.graph
+        val result = RefCollections.createRefSet(graph.vertices())
+        val stack = RefCollections.createRefStack(graph.vertices())
+        val currentRef = graph.vertexRef()
+        val targetRef = graph.vertexRef()
+        stack.push(start)
+        while (!stack.isEmpty()) {
+            val current = stack.pop(currentRef)
+            // Merges: skip spots already reached through another parent
+            if (!result.add(current)) continue
+            current.outgoingEdges().forEach { edge -> stack.push(edge.getTarget(targetRef)) }
+        }
+        graph.releaseRef(currentRef)
+        graph.releaseRef(targetRef)
+        return result
+    }
+
+    /** The whole lineage tree [spot] belongs to. */
+    fun gatherLineage(spot: Spot): RefSet<Spot> {
+        val rootRef = mastodonData.model.graph.vertexRef()
+        val result = gatherDescendants(findRoot(spot, rootRef))
+        mastodonData.model.graph.releaseRef(rootRef)
+        return result
+    }
+
+    /** [start] and its ancestors, stopping before the first division or merge, so that sister lineages stay intact. */
+    fun gatherAncestorsUntilDivision(start: Spot): RefList<Spot> {
+        val graph = mastodonData.model.graph
+        val result = RefCollections.createRefList(graph.vertices())
+        val currentRef = graph.vertexRef()
+        val parentRef = graph.vertexRef()
+        currentRef.refTo(start)
+        result.add(currentRef)
+        while (currentRef.incomingEdges().size() == 1) {
+            currentRef.incomingEdges().first().getSource(parentRef)
+            if (parentRef.outgoingEdges().size() > 1) break
+            result.add(parentRef)
+            currentRef.refTo(parentRef)
+        }
+        graph.releaseRef(currentRef)
+        graph.releaseRef(parentRef)
+        return result
+    }
 
     /** Adds a single link instance to the scene for visual feedback during controller based tracking.
      * No data are sent to Mastodon yet, but we keep track of the points in local space in a [trackPointList]. */

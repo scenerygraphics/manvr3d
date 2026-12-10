@@ -303,7 +303,7 @@ open class CellTrackingBase(
             manvr3d.mastodon.selectionModel.selectedVertices.firstOrNull { it.timepoint == manvr3d.currentTimepoint }
                 ?: return
         selectedTrackForLens.clear()
-        val track = manvr3d.geometryHandler.gatherBranch(selected)
+        val track = manvr3d.geometryHandler.gatherLineage(selected)
         // Group the full branch by timepoints and only take the first one. This isn't great, but handles subbranches
         // by selecting one
         selectedTrackForLens.putAll(
@@ -694,7 +694,6 @@ open class CellTrackingBase(
             }
         }
     }
-
 
     protected fun writeHedgehogToFile(hedgehog: InstancedNode, hedgehogId: Int) {
         val hedgehogFile =
