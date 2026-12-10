@@ -54,7 +54,6 @@ import org.joml.Vector4f
 import org.mastodon.tracking.mamut.detection.DetectionQualityFeature
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -653,9 +652,6 @@ class Manvr3dMain: TimepointObserver {
             },
             {
                 geometryHandler.refreshSelectionColors()
-                if (::vrTracking.isInitialized) {
-                    vrTracking.graphViewer.onSelectionChanged()
-                }
             },
             mastodon,
             this,

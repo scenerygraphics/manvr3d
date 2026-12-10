@@ -352,7 +352,7 @@ class GeometryHandler(
                 main.updateInstanceBuffers()
             }
             updateLinkColors()
-            manvr3d.vrTracking.updateGraphView(true)
+            manvr3d.vrTracking.updateGraphView()
         }
     }
 

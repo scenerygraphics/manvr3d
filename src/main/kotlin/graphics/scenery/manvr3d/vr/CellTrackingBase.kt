@@ -615,17 +615,9 @@ open class CellTrackingBase(
     }
 
     /** Updates the graph view layout or the style only, if [styleOnly] is true. */
-    fun updateGraphView(styleOnly: Boolean = false) {
-        if (!::graphViewer.isInitialized || !graphViewer.visible) return
-        if (styleOnly) {
-            graphViewer.refreshStyles()
-            return
-        }
-        if (graphViewer.layoutSelection()) {
-            updateQueue.offer {
-                graphViewer.buildTree()
-            }
-        }
+    fun updateGraphView() {
+        if (!::graphViewer.isInitialized) return
+        graphViewer.refresh()
     }
 
     /** Samples a given [volume] from an [origin] point along a [direction].

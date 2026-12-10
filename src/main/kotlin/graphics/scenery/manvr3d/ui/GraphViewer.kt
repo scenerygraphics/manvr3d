@@ -15,8 +15,12 @@ import org.joml.Matrix4f
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import org.joml.Vector4f
+import org.mastodon.graph.GraphListener
 import org.mastodon.mamut.ProjectModel
+import org.mastodon.mamut.model.Link
+import org.mastodon.mamut.model.Spot
 import sc.iview.SciView
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -76,6 +80,9 @@ class GraphViewer(
     @Volatile private var hoveredSpotId: Int? = null
     private var hoverThread: Thread? = null
 
+    /** IDs deleted since the last build. Pool indices get reused, so these are never safe anchors. */
+    private val removedSpotIds = ConcurrentHashMap.newKeySet<Int>()
+
     /** One spot (= one timepoint) inside a branch. [id] is the Mastodon internalPoolIndex. */
     class SpotNode(val id: Int, val tp: Int) {
         val pos = Vector3f()
@@ -87,7 +94,7 @@ class GraphViewer(
     override var visible = false
         set(value) {
             field = value
-            changeVisibility(value)
+            onVisibilityChanged(value)
         }
 
     /** Chain of spots between two divisions. Plain class on purpose: parent <-> children cycles
@@ -108,16 +115,19 @@ class GraphViewer(
     class TreeSnapshot(
         val root: BranchNode,
         val spotsById: Map<Int, SpotNode>,
-        initialSelection: Int,
+        initialSelection: Int?,
         tpSpacing: Float,
         colSpacing: Float
     ) {
-        @Volatile var selectedSpotId = initialSelection
-        val spotRadius = max(min(tpSpacing, colSpacing) * 0.25f, 0.002f)
+        @Volatile var selectedSpotId : Int? = initialSelection
+        val spotRadius = max(min(tpSpacing, colSpacing) * 0.25f, 0.003f)
     }
 
     @Volatile var snapshot: TreeSnapshot? = null
         private set
+
+    /** After a graph rebuild with potentially deleted indices, we can't use the same snapshot anymore. */
+    @Volatile private var snapshotInvalidated = false
 
     val grabber = GrabHandleElement(
         scene = sv.currentScene,
@@ -132,13 +142,24 @@ class GraphViewer(
     init {
         grabber.visible = false
         generateBoundingBox()
+
+        mastodon.model.graph.addGraphListener(object : GraphListener<Spot, Link> {
+            override fun vertexRemoved(vertex: Spot) {
+                if (snapshot != null) removedSpotIds += vertex.internalPoolIndex
+            }
+            override fun graphRebuilt() { snapshotInvalidated = true } // load/clear, all IDs meaningless
+            override fun vertexAdded(vertex: Spot) {}
+            override fun edgeAdded(edge: Link) {}
+            override fun edgeRemoved(edge: Link) {}
+        })
     }
 
-    private fun changeVisibility(visible: Boolean) {
+    private fun onVisibilityChanged(visible: Boolean) {
         logger.info("Changing graph viewer visibility to $visible")
         grabber.visible = visible
         if (!visible) {
             hoveredSpotId = null
+            clearTree()
             return
         }
         if (hoverThread == null) {
@@ -158,17 +179,24 @@ class GraphViewer(
 
     /** Needs to be hooked up to Mastodon's selection listener. Restyles if the selected spot is
      * already part of the tree, rebuilds the tree otherwise. */
-    fun onSelectionChanged() {
+    fun refresh() {
         if (!visible) return
-        updateQueue.offer {
-            val selectedId = selectedSpotId() ?: return@offer
-            val currentSnapshot = snapshot
-            if (currentSnapshot != null && selectedId in currentSnapshot.spotsById) {
+        val selectedId = selectedSpotId()
+        val currentSnapshot = snapshot
+        when {
+            // Nothing selected: keep the last tree, drop the highlight, just recolor
+            selectedId == null -> {
+                currentSnapshot?.selectedSpotId = null
+                refreshStyles()
+            }
+            // Selection inside the current tree: cheap path
+            currentSnapshot != null && selectedId in currentSnapshot.spotsById -> {
                 currentSnapshot.selectedSpotId = selectedId
                 refreshStyles()
-            } else {
-                syncWithSelection()
             }
+            // Selection somewhere else: full rebuild
+            layout() -> buildTree()
+            else -> clearTree()
         }
     }
 
@@ -184,24 +212,24 @@ class GraphViewer(
         return true
     }
 
-    fun stopHoverThread() {
-        hoverThread?.interrupt()
-        hoverThread = null
-    }
-
     /** Reads the current selection from Mastodon, extracts the whole lineage tree it belongs to
      * and computes the 2D layout. Keeps the old snapshot if nothing is selected.
      * @return true if a new snapshot was created. */
-    fun layoutSelection(): Boolean {
+    fun layout(): Boolean {
         val graph = mastodon.model.graph
         graph.lock.readLock().lock()
-        val (root, selectedId) = try {
-            val selectedId = selectedSpotId() ?: return false
-            val rootId = findRootId(selectedId)
-            collectBranch(rootId, null, HashSet()) to selectedId
+        val (selectedId, root) = try {
+            val selectedId = selectedSpotId()
+            // No selection: fall back to a surviving spot of the previous tree (e.g. after a deletion)
+            val anchorId = selectedId ?: fallbackAnchorId() ?: return false
+            selectedId to collectBranch(findRootId(anchorId), null, HashSet())
         } finally {
             graph.lock.readLock().unlock()
         }
+
+        removedSpotIds.clear()
+        snapshotInvalidated = false
+
         // Post-order column assignment: leaves get consecutive columns, parents are centered over their children
         val leafCounter = intArrayOf(0)
         assignColumns(root, leafCounter)
@@ -210,7 +238,7 @@ class GraphViewer(
         root.walk { tpMax = max(tpMax, it.tpEnd) }
         val tpMin = root.tpStart
         val tpSpacing = panelHeight / max(1, tpMax - tpMin)
-        val colSpacing = 0.015f // min(panelWidth / max(1, leafCount - 1), maxColumnSpacing)
+        val colSpacing = 0.012f
         val xOffset = (leafCount - 1) / 2f
 
         val spotsById = HashMap<Int, SpotNode>()
@@ -281,7 +309,7 @@ class GraphViewer(
     /** Mirrors the current Mastodon selection: builds the tree if something is selected, clears it otherwise. */
     private fun syncWithSelection() {
         updateQueue.offer {
-            if (layoutSelection()) {
+            if (layout()) {
                 buildTree()
             } else {
                 clearTree()
@@ -289,30 +317,49 @@ class GraphViewer(
         }
     }
 
+    /** First surviving spot of the old tree in DFS order from its root. Null if there is no trustworthy old tree. */
+    private fun fallbackAnchorId(): Int? {
+        if (snapshotInvalidated) return null
+        val oldSnapshot = snapshot ?: return null
+        var anchorId: Int? = null
+        oldSnapshot.root.walk { branch ->
+            if (anchorId == null) anchorId = branch.spots.firstOrNull { it.id !in removedSpotIds }?.id
+        }
+        return anchorId
+    }
+
     /** Recomputes color and scale of all spots from selection, current timepoint and hover state,
      * then pushes the buffers. No relayout, no Mastodon access. */
     fun refreshStyles() {
         val currentSnapshot = snapshot ?: return
         val hovered = hoveredSpotId
-        for (spotNode in currentSnapshot.spotsById.values) {
-            val inst = spotNode.inst ?: continue
-            val isCurrentTp = spotNode.tp == currentTp
-            val graph = mastodon.model.graph
-            val spotRef = graph.vertexRef()
-            val spot =graph.graphIdBimap.getVertex(spotNode.id, spotRef)
-            val baseColor = when {
-                spotNode.id == currentSnapshot.selectedSpotId -> selectedColor
-                else -> manvr3d.geometryHandler.getBaseSpotColor(
-                    spot, manvr3d.geometryHandler.elephantThreshold, manvr3d.currentColorizer)
+        val graph = mastodon.model.graph
+        val spotRef = graph.vertexRef()
+        graph.lock.readLock().lock()
+        try {
+            for (spotNode in currentSnapshot.spotsById.values) {
+                val inst = spotNode.inst ?: continue
+                // Deleted but not yet rebuilt: the pool slot may already belong to another spot
+                if (spotNode.id in removedSpotIds) continue
+                val isCurrentTp = spotNode.tp == currentTp
+                val baseColor = when (spotNode.id) {
+                    hovered -> hoverColor
+                    currentSnapshot.selectedSpotId -> selectedColor
+                    else -> {
+                        graph.graphIdBimap.getVertex(spotNode.id, spotRef)
+                        manvr3d.geometryHandler.getBaseSpotColor(
+                            spotRef, manvr3d.geometryHandler.elephantThreshold, manvr3d.currentColorizer)
+                    }
+                }
+                spotNode.color.set(baseColor)
+                inst.spatial {
+                    scale = Vector3f(currentSnapshot.spotRadius * if (isCurrentTp) currentTpScale else 1f)
+                    needsUpdate = true
+                }
             }
-            spotNode.color.set(baseColor)
-            if (spotNode.id == hovered) {
-                spotNode.color.set(hoverColor)
-            }
-            inst.spatial {
-                scale = Vector3f(currentSnapshot.spotRadius * if (isCurrentTp) currentTpScale else 1f)
-                needsUpdate = true
-            }
+        } finally {
+            graph.lock.readLock().unlock()
+            graph.releaseRef(spotRef)
         }
         pushInstanceTransforms()
     }
@@ -336,6 +383,11 @@ class GraphViewer(
                 // shutting down
             }
         }
+    }
+
+    fun stopHoverThread() {
+        hoverThread?.interrupt()
+        hoverThread = null
     }
 
     /** Finds the spot closest to the cursor in the grabber's local space. */
