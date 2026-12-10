@@ -234,10 +234,7 @@ class GraphViewer(
         val leafCounter = intArrayOf(0)
         assignColumns(root, leafCounter)
         val leafCount = leafCounter[0]
-        var tpMax = root.tpEnd
-        root.walk { tpMax = max(tpMax, it.tpEnd) }
-        val tpMin = root.tpStart
-        val tpSpacing = panelHeight / max(1, tpMax - tpMin)
+        val tpSpacing = panelHeight / mastodon.maxTimepoint
         val colSpacing = 0.012f
         val xOffset = (leafCount - 1) / 2f
 
@@ -245,7 +242,7 @@ class GraphViewer(
         root.walk { branch ->
             val x = (branch.column - xOffset) * colSpacing
             branch.spots.forEach { spot ->
-                spot.pos.set(x, panelHeight + panelMargin - (spot.tp - tpMin) * tpSpacing, 0f)
+                spot.pos.set(x, panelHeight + panelMargin - spot.tp * tpSpacing, 0f)
                 spotsById[spot.id] = spot
             }
         }
