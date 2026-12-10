@@ -8,6 +8,7 @@ import graphics.scenery.OrientedBoundingBox
 import graphics.scenery.ShaderMaterial
 import graphics.scenery.controls.CursorTool
 import graphics.scenery.controls.OpenXRHMD
+import graphics.scenery.manvr3d.Manvr3dMain
 import graphics.scenery.primitives.Cylinder
 import graphics.scenery.ui.GrabHandleElement
 import org.joml.Matrix4f
@@ -28,6 +29,7 @@ class GraphViewer(
     cursor: CursorTool,
     private val camera: Camera?,
     val updateQueue: LinkedBlockingQueue<() -> Unit>,
+    private val manvr3d: Manvr3dMain,
     /** When positioning the menu, use the position provided by this callback. */
     spawnPosition: (() -> Vector3f)?,
     /** Returns the cursor tip in world space, or null if unavailable. Polled by the hover thread. */
@@ -49,9 +51,7 @@ class GraphViewer(
     var currentTpScale = 1.5f
 
     private val selectedColor = Vector4f(1f, 0.25f, 0.25f, 1f)
-    private val currentTpColor = Vector4f(1f, 1f, 1f, 1f)
-    private val defaultSpotColor = Vector4f(0.7f, 0.7f, 0.7f, 1f)
-    var hoverColor = Vector4f(0.95f, 0.5f, 0.5f, 1f)
+    var hoverColor = Vector4f(1f, 0.4f, 0.4f, 1f)
     private val linkColor = Vector4f(0.8f, 0.8f, 0.8f, 1f)
 
     val spotPool: MutableList<InstancedNode.Instance> = ArrayList(500)
@@ -113,7 +113,7 @@ class GraphViewer(
         colSpacing: Float
     ) {
         @Volatile var selectedSpotId = initialSelection
-        val spotRadius = min(min(tpSpacing, colSpacing) * 0.25f, 0.005f)
+        val spotRadius = max(min(tpSpacing, colSpacing) * 0.25f, 0.002f)
     }
 
     @Volatile var snapshot: TreeSnapshot? = null
@@ -210,7 +210,7 @@ class GraphViewer(
         root.walk { tpMax = max(tpMax, it.tpEnd) }
         val tpMin = root.tpStart
         val tpSpacing = panelHeight / max(1, tpMax - tpMin)
-        val colSpacing = min(panelWidth / max(1, leafCount - 1), maxColumnSpacing)
+        val colSpacing = 0.015f // min(panelWidth / max(1, leafCount - 1), maxColumnSpacing)
         val xOffset = (leafCount - 1) / 2f
 
         val spotsById = HashMap<Int, SpotNode>()
@@ -294,17 +294,20 @@ class GraphViewer(
     fun refreshStyles() {
         val currentSnapshot = snapshot ?: return
         val hovered = hoveredSpotId
-        for (spot in currentSnapshot.spotsById.values) {
-            val inst = spot.inst ?: continue
-            val isCurrentTp = spot.tp == currentTp
+        for (spotNode in currentSnapshot.spotsById.values) {
+            val inst = spotNode.inst ?: continue
+            val isCurrentTp = spotNode.tp == currentTp
+            val graph = mastodon.model.graph
+            val spotRef = graph.vertexRef()
+            val spot =graph.graphIdBimap.getVertex(spotNode.id, spotRef)
             val baseColor = when {
-                spot.id == currentSnapshot.selectedSpotId -> selectedColor
-                isCurrentTp -> currentTpColor
-                else -> defaultSpotColor
+                spotNode.id == currentSnapshot.selectedSpotId -> selectedColor
+                else -> manvr3d.geometryHandler.getBaseSpotColor(
+                    spot, manvr3d.geometryHandler.elephantThreshold, manvr3d.currentColorizer)
             }
-            spot.color.set(baseColor)
-            if (spot.id == hovered) {
-                spot.color.set(hoverColor)
+            spotNode.color.set(baseColor)
+            if (spotNode.id == hovered) {
+                spotNode.color.set(hoverColor)
             }
             inst.spatial {
                 scale = Vector3f(currentSnapshot.spotRadius * if (isCurrentTp) currentTpScale else 1f)

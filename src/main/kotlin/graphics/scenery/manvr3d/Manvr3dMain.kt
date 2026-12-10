@@ -675,6 +675,9 @@ class Manvr3dMain: TimepointObserver {
             logger.debug("SetColorizer is updating geometry now")
             geometryHandler.showInstancedSpots(currentTimepoint, currentColorizer)
             geometryHandler.updateLinkColors(currentColorizer)
+            if (::vrTracking.isInitialized) {
+                vrTracking.graphViewer.refreshStyles()
+            }
         }
     }
 

@@ -209,7 +209,7 @@ open class CellTrackingBase(
                             menuBuilder.buildAll()
 
                             graphViewer = GraphViewer(sciview, manvr3d.mastodon, hmd,
-                                cursor, sciview.camera, updateQueue,
+                                cursor, sciview.camera, updateQueue, manvr3d,
                                 {
                                     (it.boundingBox?.worldCenter ?: Vector3f()) + Vector3f(0.15f, 0.1f, -0.2f)
                                 },
@@ -417,7 +417,8 @@ open class CellTrackingBase(
             graphViewer.clickHovered()
         }
 
-        mapper.bind(hmd, buttonMapper.CONTROLLER_TRACKING, graphViewClick)
+        hmd.addKeyBinding("graph view click", TrackerRole.RightHand, OpenXRHMD.OpenXRButton.Trigger)
+        hmd.addBehaviour("graph view click", graphViewClick)
 
         mapper.bind(hmd, "addDeleteReset", AddDeleteResetBehavior(this))
         mapper.bind(hmd, "select", DragSelectBehavior(this))
@@ -613,8 +614,13 @@ open class CellTrackingBase(
         return Vector3f()
     }
 
-    fun updateGraphView() {
+    /** Updates the graph view layout or the style only, if [styleOnly] is true. */
+    fun updateGraphView(styleOnly: Boolean = false) {
         if (!::graphViewer.isInitialized || !graphViewer.visible) return
+        if (styleOnly) {
+            graphViewer.refreshStyles()
+            return
+        }
         if (graphViewer.layoutSelection()) {
             updateQueue.offer {
                 graphViewer.buildTree()

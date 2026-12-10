@@ -106,6 +106,8 @@ class GeometryHandler(
         val targetIdx: Int
     )
 
+    var elephantThreshold = ElephantMainSettingsManager.getInstance().forwardDefaultStyle.probThreshold
+
     /** A segment of a link, used during tracking to preview the tracking history. */
     data class LinkPreview( val instance: InstancedNode.Instance, val from: Vector3f, val to: Vector3f , val tp: Int)
 
@@ -290,8 +292,7 @@ class GeometryHandler(
         val focused = mastodonData.focusModel.getFocusedVertex(focusRef)
         // We need to store elephant's detection threshold here so we can normalize the uncertainty data.
         // They will be in range elephantThreshold to 1
-        val threshold = ElephantMainSettingsManager.getInstance().forwardDefaultStyle.probThreshold
-        val selectedInstances = ArrayList<InstancedNode.Instance>()
+        elephantThreshold = ElephantMainSettingsManager.getInstance().forwardDefaultStyle.probThreshold
 
         // Check for the verified tags once, then use isVerified as a small lambda to check against the tag map
         val isVerified = verifiedSpotCheck()
@@ -299,11 +300,10 @@ class GeometryHandler(
         for (spot in visibleSpots) {
             val inst = spotToInstanceMap[spot.internalPoolIndex] ?: continue
             val isSelected = selection.isSelected(spot)
-            if (isSelected) selectedInstances.add(inst)
             when {
                 isSelected || spot == focused -> inst.instancedProperties["Color"] = { selectedColor }
                 isVerified(spot) -> inst.instancedProperties["Color"] = { verifiedColor }
-                else -> inst.setBaseSpotColor(spot, threshold, manvr3d.currentColorizer)
+                else -> setBaseSpotColor(inst, spot, elephantThreshold, manvr3d.currentColorizer)
             }
         }
         mastodonData.model.graph.releaseRef(focusRef)
@@ -311,24 +311,34 @@ class GeometryHandler(
 
     /** Extension function that takes a spot and colors the corresponding instance according to the [colorizer]
      * or by Elephant's uncertainty feature, if available. */
-    private fun InstancedNode.Instance.setBaseSpotColor(
+    fun setBaseSpotColor(
+        inst: InstancedNode.Instance,
         spot: Spot,
         threshold: Double,
         colorizer: GraphColorGenerator<Spot, Link>
     ) {
+        val col = getBaseSpotColor(spot, threshold, colorizer)
+        inst.instancedProperties["Color"] = { col }
+    }
+
+    fun getBaseSpotColor(
+        spot: Spot,
+        threshold: Double,
+        colorizer: GraphColorGenerator<Spot, Link>
+    ) : Vector4f {
         val qualityFeature = manvr3d.findOrGetQualityFeature()
         // Only show uncertainty if the feature was found, otherwise use the colorizer
         if (manvr3d.showUncertainty && qualityFeature != null) {
             val factor = ((qualityFeature.value(spot) - threshold) / (1 - threshold)).toFloat()
             val color = uncertaintyLut.sample(1f - factor)
-            instancedProperties["Color"] = { color }
+            return color
         } else {
             var intColor = colorizer.color(spot)
             if (intColor == 0x00000000) {
                 intColor = DEFAULT_COLOR
             }
-            val col = intColor.unpackRGB()
-            this.instancedProperties["Color"] = { col }
+            val color = intColor.unpackRGB()
+            return color
         }
     }
 
@@ -342,6 +352,7 @@ class GeometryHandler(
                 main.updateInstanceBuffers()
             }
             updateLinkColors()
+            manvr3d.vrTracking.updateGraphView(true)
         }
     }
 
@@ -799,7 +810,7 @@ class GeometryHandler(
             selectSpot(spot)
         }
         logger.debug("Selecting spots in range took ${TimeSource.Monotonic.markNow() - start}")
-        manvr3d.vrTracking.graphViewer.onSelectionChanged()
+//        manvr3d.vrTracking.graphViewer.onSelectionChanged()
         refreshSelectionColors()
         return Pair(spots.firstOrNull(), spots.isNotEmpty())
     }
