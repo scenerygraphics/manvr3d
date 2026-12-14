@@ -9,7 +9,6 @@ import graphics.scenery.Icosphere
 import graphics.scenery.InstancedNode
 import graphics.scenery.Mesh
 import graphics.scenery.ShaderMaterial
-import graphics.scenery.controls.TrackedDeviceType
 import graphics.scenery.controls.eyetracking.PupilEyeTracker
 import graphics.scenery.primitives.Cylinder
 import graphics.scenery.primitives.TextBoard
@@ -43,6 +42,7 @@ import java.io.FileWriter
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.imageio.ImageIO
@@ -60,7 +60,8 @@ class EyeTracking(
     manvr3d: Manvr3dMain,
     geometryHandler: GeometryHandler,
     resolutionScale: Float = 1f,
-): CellTrackingBase(sciview, manvr3d, geometryHandler, resolutionScale) {
+    updateQueue: LinkedBlockingQueue<() -> Unit>,
+): CellTrackingBase(sciview, manvr3d, geometryHandler, updateQueue, resolutionScale) {
 
     lateinit var pupilTracker: PupilEyeTracker
     val calibrationTarget = Icosphere(0.02f, 2)
@@ -362,13 +363,13 @@ class EyeTracking(
         val pressedColor = Vector3f(0.95f, 0.35f, 0.25f)
         val touchingColor = Vector3f(0.7f, 0.55f, 0.55f)
 
-        leftWristMenu.addColumn("Eye Tracking")
-        leftWristMenu.addButton(
+        leftVRMenu.addColumn("Eye Tracking")
+        leftVRMenu.addButton(
             "Eye Tracking", "Calibrate",
             command = { calibrateEyeTrackers() }, depressDelay = 500
         )
 
-        leftWristMenu.addToggleButton(
+        leftVRMenu.addToggleButton(
             "Eye Tracking", "Follow Cell",
             "Count Cells",
             command = {
@@ -379,7 +380,7 @@ class EyeTracking(
                 }
             }, color = Vector3f(0.65f, 1f, 0.22f), pressedColor = Vector3f(0.15f, 0.2f, 1f)
         )
-        leftWristMenu.addToggleButton(
+        leftVRMenu.addToggleButton(
             "Eye Tracking", "Hedgehogs Off", "Hedgehogs On",
             command = {
                 hedgehogVisibility = if (hedgehogVisibility == HedgehogVisibility.Hidden) {
@@ -405,7 +406,7 @@ class EyeTracking(
             }, byTouch = true, color = color, pressedColor = pressedColor, touchingColor = touchingColor, defaultState = false
         )
 
-        leftWristMenu.addButton(
+        leftVRMenu.addButton(
             "Eye Tracking", "Del. last HH",
             command = {
                 hedgehogs.children.removeLast()
