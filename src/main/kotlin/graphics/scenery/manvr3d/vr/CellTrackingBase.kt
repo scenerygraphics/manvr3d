@@ -85,8 +85,6 @@ open class CellTrackingBase(
     var skipToNext = false
     var skipToPrevious = false
 
-    var volumeScaleFactor = 1.0f
-
     private lateinit var lightTetrahedron: List<PointLight>
 
     val volumeTimepointWidget = TextBoard(inFront = true)
@@ -125,7 +123,8 @@ open class CellTrackingBase(
 
     var lensPosition = Vector3f(0f)
     var wantLensAtCell = false
-    val selectedTrackForLens = mutableMapOf<Int, Spot>()
+    /** Maps a timepoint to a spot index for retrieval during [updateLensAtCellPosition]. */
+    val selectedTrackForLens = mutableMapOf<Int, Int>()
 
     open fun run() {
         sciview.toggleVRRendering(resolutionScale = resolutionScale)
@@ -286,11 +285,19 @@ open class CellTrackingBase(
 
     private fun updateLensAtCellPosition() {
         if (!wantLensAtCell) return
-        val posArray = FloatArray(3)
-        selectedTrackForLens[volume.viewerState.currentTimepoint]?.let {
-            it.localize(posArray)
-            val pos = manvr3d.mastodonToSciviewCoords(posArray)
-            lensPosition = pos
+        val graph = manvr3d.mastodon.model.graph
+        graph.lock.readLock().lock()
+        try {
+            val posArray = FloatArray(3)
+            val ref = graph.vertexRef()
+            selectedTrackForLens[manvr3d.currentTimepoint]?.let { id ->
+                graph.graphIdBimap.getVertex(id, ref)
+                ref.localize(posArray)
+                val pos = manvr3d.mastodonToSciviewCoords(posArray)
+                lensPosition = pos
+            }
+        } finally {
+            graph.lock.readLock().unlock()
         }
     }
 
@@ -303,12 +310,10 @@ open class CellTrackingBase(
             manvr3d.mastodon.selectionModel.selectedVertices.firstOrNull { it.timepoint == manvr3d.currentTimepoint }
                 ?: return
         selectedTrackForLens.clear()
-        val track = manvr3d.geometryHandler.gatherLineage(selected)
-        // Group the full branch by timepoints and only take the first one. This isn't great, but handles subbranches
-        // by selecting one
-        selectedTrackForLens.putAll(
-            track.groupBy { it.timepoint }.
-            map { it.value.first().timepoint to it.value.first() })
+        // Get a single track through the selected spot, including all ancestors and the sub-branches of the first child
+        for (spot in manvr3d.geometryHandler.gatherSinglePath(selected)) {
+            selectedTrackForLens[spot.timepoint] = spot.internalPoolIndex
+        }
         wantLensAtCell = true
         isLensingActive = true
         updateLensAtCellPosition()
