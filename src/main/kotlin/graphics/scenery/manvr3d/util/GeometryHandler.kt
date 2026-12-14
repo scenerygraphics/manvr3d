@@ -889,17 +889,14 @@ class GeometryHandler(
     /** Deletes the passed spots from the graph. */
     fun deleteSpots(spots: RefSet<Spot>) {
         enqueueUpdate("deleteSpots(count=${spots.size})") {
-            manvr3d.bdvNotifier?.lockUpdates = true
-            mastodonData.model.setUndoPoint()
-            mastodonData.model.graph.lock.writeLock().lock()
-            spots.forEach {
-                mastodonData.model.graph.remove(it)
-                logger.debug("Deleted spot {}", it)
+            editGraph {
+                spots.forEach {
+                    mastodonData.model.graph.remove(it)
+                    logger.debug("Deleted spot {}", it)
+                }
+                manvr3d.fileLogger.incrementSpotDeleted()
             }
-            mastodonData.model.graph.lock.writeLock().unlock()
-            manvr3d.bdvNotifier?.lockUpdates = false
             clearSpotSelection()
-            manvr3d.fileLogger.incrementSpotDeleted()
         }
     }
 
@@ -951,7 +948,6 @@ class GeometryHandler(
         }
         graph.releaseRef(spotRef)
         deleteSpots(spotList)
-        graph.notifyGraphChanged()
     }
 
     /** Takes the given spot that was already moved in the BDV window and moves it in Sciview.
@@ -1478,106 +1474,118 @@ class GeometryHandler(
         }
     }
 
-    /** Send individual spots from sciview to Mastodon or delete them if a spot is already selected,
-     * as we use the same VR button for creation and deletion.
-     * @param tp the current timepoint
-     * @param sciviewPos a sciview position
-     * @param deleteBranch a flag that determines whether to delete the whole branch.  */
-    fun addOrRemoveSpotsAndEdges (tp: Int, sciviewPos: Vector3f, radius: Float, deleteBranch: Boolean, isWorldSpace: Boolean) {
-        enqueueUpdate("addTrackToMastodon(tp=$tp)") {
-            manvr3d.bdvNotifier?.lockUpdates = true
-            // Check if a spot is selected, and perform deletion if true
-            val selectedSpots = mastodonData.selectionModel.selectedVertices
-            var selectedEdges = mastodonData.selectionModel.selectedEdges
-            // Treat spots first
-            if (!selectedSpots.isEmpty()) {
-                if (!deleteBranch) {
-                    deleteSpots(selectedSpots)
-                    manvr3d.recordVREditEvent("Spots deleted",)
-                } else {
-                    logger.info("Deleting the whole branch...")
-                    val spotList = mutableListOf<Spot>()
-                    // Perform a recursive forward and backward search for each selected spot
-                    // This deletes all branches connected to the selected spot(s)
-                    selectedSpots.forEach {
-                        spotList.addAll(gatherLineage(it))
-                    }
-                    mastodonData.model.graph.lock.writeLock().lock()
-                    spotList.distinct().forEach {
-                        mastodonData.model.graph.remove(it)
-                    }
-                    mastodonData.model.graph.lock.writeLock().unlock()
-
-                    manvr3d.fileLogger.incrementBranchDeleted()
-                    manvr3d.recordVREditEvent("Branch deleted",)
-                }
-                clearSpotSelection()
-                mastodonData.model.graph.notifyGraphChanged()
-            } else {
-                // Only add a new spot if the edges are empty too (otherwise delete the edges later on)
-                if (selectedEdges.isEmpty()) {
-                    // If no spot is selected, add a new one
-                    val pos = if (isWorldSpace) {
-                        manvr3d.sciviewToMastodonCoords(sciviewPos)
-                    } else {
-                        sciviewPos
-                    }
-                    val bb = manvr3d.volumeNode.boundingBox
-                    if (bb != null) {
-                        if (bb.isInside(pos)) {
-                            val localRadius = manvr3d.sciviewToMastodonScale().max() * radius
-                            val v = mastodonData.model.graph.addVertex()
-                            v.init(tp, pos.toDoubleArray(), localRadius.toDouble())
-                            // Set the detection quality to true if we have such a feature available
-                            manvr3d.qualityFeature?.set(v, 1.0)
-                            logger.info("Added new spot at position $pos, radius is $localRadius")
-                            logger.debug("we now have ${mastodonData.model.graph.vertices().size} spots in total")
-                            manvr3d.fileLogger.incrementSpotAdded()
-                            manvr3d.recordVREditEvent("Spot added")
-                        } else {
-                            logger.warn("Not adding new spot, $pos is outside the volume!")
-                            manvr3d.flashVolumeGrid()
-                        }
-                    } else {
-                        logger.warn("Not adding new spot, volume has no bounding box!")
-                    }
-                }
-            }
-            // Update the selected edges to see whether there are still some left after deleting the spots
-            selectedEdges = mastodonData.selectionModel.selectedEdges
-            if (!selectedEdges.isEmpty()) {
-                mastodonData.model.setUndoPoint()
-                manvr3d.bdvNotifier?.lockUpdates = true
-                mastodonData.model.graph.lock.writeLock().lock()
-                if (deleteBranch) {
-                    // Delete the branches corresponding to the selected edges
-                    val selectedSpots = RefCollections.createRefList(mastodonData.model.graph.vertices())
-                    selectedEdges.forEach { edge ->
-                        if (!selectedSpots.contains(edge.source)) {
-                            logger.debug("Adding spots to the list from edge ${edge.internalPoolIndex}")
-                            selectedSpots.addAll(gatherLineage(edge.source))
-                        }
-                    }
-                    selectedSpots.forEach {
-                        mastodonData.model.graph.remove(it)
-                    }
-                    manvr3d.fileLogger.incrementBranchDeleted()
-                } else {
-                    // Otherwise only delete edges and don't touch the spots themselves
-                    selectedEdges.forEach { edge ->
-                        mastodonData.model.graph.remove(edge)
-                    }
-                    manvr3d.fileLogger.incrementEdgeDeleted()
-                    manvr3d.recordVREditEvent("Edges deleted")
-                }
-                mastodonData.model.graph.lock.writeLock().unlock()
-                manvr3d.bdvNotifier?.lockUpdates = false
-                clearLinkSelection()
-                mastodonData.model.graph.notifyGraphChanged()
-            }
-
+    /** Runs [block] under the graph write lock with BDV updates paused, sets an undo point and notifies listeners. */
+    private inline fun editGraph(block: () -> Unit) {
+        val graph = mastodonData.model.graph
+        manvr3d.bdvNotifier?.lockUpdates = true
+        graph.lock.writeLock().lock()
+        try {
+            block()
+            mastodonData.model.setUndoPoint()
+        } finally {
+            graph.lock.writeLock().unlock()
             manvr3d.bdvNotifier?.lockUpdates = false
+            graph.notifyGraphChanged()
         }
+    }
+
+    /** Deletes selected spots/edges, or adds a new spot if nothing is selected (same VR button for both).
+     * @param tp the current timepoint
+     * @param radius of the spot
+     * @param sciviewPos position indicating where to add the spot. Uses sciview space if [isWorldSpace] is true, otherwise
+     * assumes Mastodon coordinates.
+     * @param deleteBranch deletes the whole lineage of each selected spot/edge instead of just the element. */
+    fun addOrRemoveSpotsAndEdges(tp: Int, sciviewPos: Vector3f, radius: Float, deleteBranch: Boolean, isWorldSpace: Boolean) {
+        enqueueUpdate("addOrRemoveSpotsAndEdges(tp=$tp)") {
+            val selection = mastodonData.selectionModel
+            val hadSelection = !selection.selectedVertices.isEmpty() || !selection.selectedEdges.isEmpty()
+            if (!selection.selectedVertices.isEmpty()) {
+                deleteSelectedSpots(deleteBranch)
+            }
+            // Deleting spots also removes their edges, so check again
+            if (!selection.selectedEdges.isEmpty()) {
+                deleteSelectedEdges(deleteBranch)
+            }
+            if (!hadSelection) {
+                addSpot(tp, sciviewPos, radius, isWorldSpace)
+            }
+        }
+    }
+
+    /** Delete either the selected spots or delete all connected spots as well if [deleteBranch] is true. */
+    private fun deleteSelectedSpots(deleteBranch: Boolean) {
+        val graph = mastodonData.model.graph
+        if (deleteBranch) {
+            logger.info("Deleting the whole branch...")
+            editGraph {
+                // Fully collected before the first removal, so the live selection set can change safely afterwards
+                collectLineages(mastodonData.selectionModel.selectedVertices).forEach { graph.remove(it) }
+            }
+            manvr3d.fileLogger.incrementBranchDeleted()
+            manvr3d.recordVREditEvent("Branch deleted")
+        } else {
+            deleteSpots(mastodonData.selectionModel.selectedVertices)
+            manvr3d.recordVREditEvent("Spots deleted")
+        }
+        clearSpotSelection()
+    }
+
+    /** Delete either the selected edges or delete all connected spots as well if [deleteBranch] is true. */
+    private fun deleteSelectedEdges(deleteBranch: Boolean) {
+        val graph = mastodonData.model.graph
+        editGraph {
+            // Copy first: removing edges also removes them from the live selection set
+            val edges = RefCollections.createRefSet(graph.edges())
+            edges.addAll(mastodonData.selectionModel.selectedEdges)
+            if (deleteBranch) {
+                val sourceRef = graph.vertexRef()
+                val sources = RefCollections.createRefSet(graph.vertices())
+                edges.forEach { sources.add(it.getSource(sourceRef)) }
+                graph.releaseRef(sourceRef)
+                collectLineages(sources).forEach { graph.remove(it) }
+            } else {
+                edges.forEach { graph.remove(it) }
+            }
+        }
+        if (deleteBranch) {
+            manvr3d.fileLogger.incrementBranchDeleted()
+            manvr3d.recordVREditEvent("Branch deleted")
+        } else {
+            manvr3d.fileLogger.incrementEdgeDeleted()
+            manvr3d.recordVREditEvent("Edges deleted")
+        }
+        clearLinkSelection()
+    }
+
+    /** Add a spot to Mastodon.
+     * @param tp the current timepoint
+     * @param radius of the spot
+     * @param sciviewPos position indicating where to add the spot. Uses sciview space if [isWorldSpace] is true, otherwise
+     * assumes Mastodon coordinates. */
+    private fun addSpot(tp: Int, sciviewPos: Vector3f, radius: Float, isWorldSpace: Boolean) {
+        val graph = mastodonData.model.graph
+        val pos = if (isWorldSpace) manvr3d.sciviewToMastodonCoords(sciviewPos) else sciviewPos
+        val bb = manvr3d.volumeNode.boundingBox
+        if (bb == null) {
+            logger.warn("Not adding new spot, volume has no bounding box!")
+            return
+        }
+        if (!bb.isInside(pos)) {
+            logger.warn("Not adding new spot, $pos is outside the volume!")
+            manvr3d.flashVolumeGrid()
+            return
+        }
+        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius
+        editGraph {
+            val spotRef = graph.vertexRef()
+            val spot = graph.addVertex(spotRef).init(tp, pos.toDoubleArray(), localRadius.toDouble())
+            // Mark manually added spots as fully confident if a quality feature exists
+            manvr3d.qualityFeature?.set(spot, 1.0)
+            graph.releaseRef(spotRef)
+        }
+        logger.info("Added new spot at position $pos, radius is $localRadius")
+        manvr3d.fileLogger.incrementSpotAdded()
+        manvr3d.recordVREditEvent("Spot added")
     }
 
     /** Root of the track containing [start]. Follows the first parent on merges. */
@@ -1620,6 +1628,16 @@ class GeometryHandler(
         return result
     }
 
+    /** Union of the lineages of all [starts]. Skips starts already covered by an earlier lineage. */
+    private fun collectLineages(starts: Collection<Spot>): RefSet<Spot> {
+        val result = RefCollections.createRefSet(mastodonData.model.graph.vertices())
+        for (start in starts) {
+            if (start in result) continue
+            result.addAll(gatherLineage(start))
+        }
+        return result
+    }
+
     /** [start] and its ancestors, stopping before the first division or merge, so that sister lineages stay intact. */
     fun gatherAncestorsUntilDivision(start: Spot): RefList<Spot> {
         val graph = mastodonData.model.graph
@@ -1638,6 +1656,34 @@ class GeometryHandler(
         graph.releaseRef(parentRef)
         return result
     }
+
+    /** One path through [start]: all ancestors up to the root, then descendants following the first child.
+     * Never contains two spots in the same timepoint, so it's safe to use for following a single cell. */
+    fun gatherSinglePath(start: Spot): RefList<Spot> {
+        val graph = mastodonData.model.graph
+        val result = RefCollections.createRefList(graph.vertices())
+        val currentRef = graph.vertexRef()
+        val nextRef = graph.vertexRef()
+        currentRef.refTo(start)
+        result.add(currentRef)
+        // move upwards and gather all ancestors
+        while (currentRef.incomingEdges().size() > 0) {
+            currentRef.incomingEdges().first().getSource(nextRef)
+            result.add(nextRef)
+            currentRef.refTo(nextRef)
+        }
+        // move downwards and gather all children
+        currentRef.refTo(start)
+        while (currentRef.outgoingEdges().size() > 0) {
+            currentRef.outgoingEdges().first().getTarget(nextRef)
+            result.add(nextRef)
+            currentRef.refTo(nextRef)
+        }
+        graph.releaseRef(currentRef)
+        graph.releaseRef(nextRef)
+        return result
+    }
+
 
     /** Adds a single link instance to the scene for visual feedback during controller based tracking.
      * No data are sent to Mastodon yet, but we keep track of the points in local space in a [trackPointList]. */
