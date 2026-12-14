@@ -129,7 +129,7 @@ class Manvr3dMain: TimepointObserver {
     // the source and converter that contains our volume data
     var sac: SourceAndConverter<*>
     var isVolumeAutoAdjust = false
-    val sceneScale: Float = 10f
+    val sceneScale: Float = 1f
     // keep track of the currently selected spots globally so that edit behaviors can access it
 //    var selectedSpotInstances = CopyOnWriteArrayList<InstancedNode.Instance>()
     // Same with links
@@ -267,9 +267,6 @@ class Manvr3dMain: TimepointObserver {
         // Prevent the grid from extending into the data axes
         volumeNode.children.filterIsInstance<BoundingGrid>().firstOrNull()?.includeChildren = false
 
-        // Lower the default lensing radius
-        volumeNode.lensingRadius = 0.5f
-
         val volumePixelDims = Vector3f(volumeNode.getDimensions())
 
         val voxelDims = sac.spimSource.voxelDimensions.dimensionsAsDoubleArray()
@@ -292,6 +289,10 @@ class Manvr3dMain: TimepointObserver {
 
         geometryHandler.showInstancedSpots(0, noTSColorizer)
         geometryHandler.showInstancedLinks(GeometryHandler.ColorMode.LUT)
+
+        // Lower the default lensing radius
+        volumeNode.lensingRadius = 0.1f
+        geometryHandler.updateGeometryLensRadius(0.1f)
 
         defaultVolumePosition = volumeNode.spatial().position
         defaultVolumeScale = volumeNode.spatial().scale
@@ -475,7 +476,8 @@ class Manvr3dMain: TimepointObserver {
         sciviewWin.camera?.centerOnNode(
             node = volumeNode,
             sceneScale = volumeNode.pixelToWorldRatio * sceneScale,
-            resetPosition = true
+            resetPosition = true,
+            distanceFactor = 1f
         )
     }
 
@@ -565,8 +567,15 @@ class Manvr3dMain: TimepointObserver {
         displayRangeMin: Float,
         displayRangeMax: Float
     ) {
-        volumeNode.colormap = Colormap.get(colorMapName)
-        v.spatial().scale = scale
+        v.colormap = Colormap.get(colorMapName)
+
+        // Normalize the volume size to be 1 in length
+        val wantLongestSide = 1f
+        val vDims = v.getDimensions()
+        val longestSideVoxels = max(vDims[0], max(vDims[1], vDims[2]))
+        val wantScale = wantLongestSide / (longestSideVoxels * v.pixelToWorldRatio)
+
+        v.spatial().scale = Vector3f(wantScale) * scale
         v.minDisplayRange = displayRangeMin
         v.maxDisplayRange = displayRangeMax
         val tf = TransferFunction()
@@ -575,7 +584,6 @@ class Manvr3dMain: TimepointObserver {
         v.transferFunction = tf
         //make Bounding Box Grid invisible
         v.children.forEach { n: Node -> n.visible = false }
-        v.lensingRadius = 0.2f
     }
 
     /** Shifts the transparency of the last control point in the transfer function of a volume [v] by [delta]. */
