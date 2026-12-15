@@ -58,10 +58,9 @@ import kotlin.time.TimeSource
 class EyeTracking(
     sciview: SciView,
     manvr3d: Manvr3dMain,
-    geometryHandler: GeometryHandler,
     resolutionScale: Float = 1f,
     updateQueue: LinkedBlockingQueue<() -> Unit>,
-): CellTrackingBase(sciview, manvr3d, geometryHandler, updateQueue, resolutionScale) {
+): CellTrackingBase(sciview, manvr3d,  updateQueue, resolutionScale) {
 
     lateinit var pupilTracker: PupilEyeTracker
     val calibrationTarget = Icosphere(0.02f, 2)
@@ -564,7 +563,7 @@ class EyeTracking(
         }
         logger.info("Sampling volume and spot extraction took ${TimeSource.Monotonic.markNow() - start}")
         spots.filterNotNull().forEach { spot ->
-            geometryHandler.addOrRemoveSpotsAndEdges(volume.currentTimepoint, spot, cursor.radius, false, false)
+            graphHandler.addOrRemoveSpotsAndEdges(volume.currentTimepoint, spot, cursor.radius, false, false)
         }
     }
 

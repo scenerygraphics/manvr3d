@@ -8,7 +8,6 @@ import graphics.scenery.ui.ToggleButton
 import graphics.scenery.ui.VRFloatingMenu
 import graphics.scenery.utils.lazyLogger
 import org.joml.Vector3f
-import org.mastodon.collection.RefCollections
 import kotlin.concurrent.thread
 import kotlin.time.DurationUnit
 
@@ -21,7 +20,8 @@ class MenuBuilder(
 
     val sciview = manvr3d.sciviewWin
     val vrBase = manvr3d.vrTracking
-    val geometryHandler = manvr3d.geometryHandler
+    val geoHandler = manvr3d.geometryHandler
+    val graphHandler = manvr3d.graphHandler
     val fileLogger = vrBase.fileLogger
 
     fun buildAll(): VRFloatingMenu {
@@ -111,7 +111,7 @@ class MenuBuilder(
                 } else {
                     PlaybackDirection.Forward
                 }
-                manvr3d.sciviewWin.camera?.showMessage(
+                sciview.camera?.showMessage(
                     "Play & Track ${if (vrBase.playDirection == PlaybackDirection.Forward) "forward" else "backward"}",
                     distance = 1.2f, size = 0.2f, centered = true
                 )
@@ -269,7 +269,7 @@ class MenuBuilder(
 
         val spotRadiusUpBtn = Button(
             " + ", command = {
-                manvr3d.geometryHandler.increaseSphereInstanceScale()
+                geoHandler.increaseSphereInstanceScale()
                 manvr3d.updateUI()
             }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
@@ -277,7 +277,7 @@ class MenuBuilder(
 
         val spotRadiusDownBtn = Button(
             " - ", command = {
-                manvr3d.geometryHandler.decreaseSphereInstanceScale()
+                geoHandler.decreaseSphereInstanceScale()
                 manvr3d.updateUI()
             }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
@@ -287,14 +287,14 @@ class MenuBuilder(
             "Spots off", "Spots on",
             command = { state ->
                 manvr3d.isSpotVisible = state
-                geometryHandler.setSpotVisibility(manvr3d.isSpotVisible)
+                geoHandler.setSpotVisibility(manvr3d.isSpotVisible)
             }, byTouch = false, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = manvr3d.isSpotVisible, textInFront = true
         )
 
         val resetSpotRadiusBtn = Button(
             "Reset Size", command = {
-                manvr3d.geometryHandler.resetSphereInstanceScale()
+                geoHandler.resetSphereInstanceScale()
                 manvr3d.updateUI()
             }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
@@ -304,7 +304,7 @@ class MenuBuilder(
 
         val trackRadiusUpBtn = Button(
             " + ", command = {
-                manvr3d.geometryHandler.increaseLinkScale()
+                geoHandler.increaseLinkScale()
                 manvr3d.updateUI()
             }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
@@ -312,7 +312,7 @@ class MenuBuilder(
 
         val trackRadiusDownBtn = Button(
             " - ", command = {
-                manvr3d.geometryHandler.decreaseLinkScale()
+                geoHandler.decreaseLinkScale()
                 manvr3d.updateUI()
             }, byTouch = false, depressDelay = 250, grabable = false,
             defaultColor = color, pressedColor = pressedColor, touchingColor = touchingColor, textInFront = true
@@ -322,15 +322,15 @@ class MenuBuilder(
             "Tracks off", "Tracks on",
             command = { state ->
                 manvr3d.isTrackVisible = state
-                geometryHandler.setTrackVisibility(manvr3d.isTrackVisible)
+                geoHandler.setTrackVisibility(manvr3d.isTrackVisible)
             }, byTouch = false, defaultColor = color, pressedColor = pressedColor,
             touchingColor = touchingColor, default = true, textInFront = true, grabable = false
         )
 
         val shortTracksToggleBtn = ToggleButton(
             "Full Tracks", "Short Tracks", command = { state ->
-                manvr3d.geometryHandler.showShortTrackWindow = state
-                manvr3d.geometryHandler.updateSegmentVisibility()
+                geoHandler.showShortTrackWindow = state
+                geoHandler.updateSegmentVisibility()
             }, defaultColor = color, pressedColor = pressedColor, grabable = false,
             touchingColor = touchingColor, default = false, textInFront = true
         )
@@ -341,7 +341,7 @@ class MenuBuilder(
         menu.addToggleButton("Toggle Menu", "Preview Off", "Preview On",
             command = { state ->
                 vrBase.enableTrackingPreview = state
-                geometryHandler.toggleLinkPreviews(vrBase.enableTrackingPreview)
+                geoHandler.toggleLinkPreviews(vrBase.enableTrackingPreview)
             }, color = color, pressedColor = pressedColor, touchingColor = touchingColor, defaultState = vrBase.enableTrackingPreview)
 
 
@@ -380,8 +380,8 @@ class MenuBuilder(
                 logger.info(logText)
                 fileLogger.append(logText)
                 manvr3d.recordVREditEvent("Semi-auto Track Full", totalTime)
-                manvr3d.geometryHandler.clearSpotSelection()
-                manvr3d.geometryHandler.clearLinkSelection()
+                graphHandler.clearSpotSelection()
+                graphHandler.clearLinkSelection()
             }
         }, depressDelay = 250, textInFront = true, grabable = false)
 
@@ -394,8 +394,8 @@ class MenuBuilder(
                 logger.info(logText)
                 fileLogger.append(logText)
                 manvr3d.recordVREditEvent("Semi-auto Track Forward", fwdTime)
-                manvr3d.geometryHandler.clearSpotSelection()
-                manvr3d.geometryHandler.clearLinkSelection()
+                graphHandler.clearSpotSelection()
+                graphHandler.clearLinkSelection()
             }
         }, depressDelay = 250, textInFront = true, grabable = false)
 
@@ -408,8 +408,8 @@ class MenuBuilder(
                 logger.info(logText)
                 fileLogger.append(logText)
                 manvr3d.recordVREditEvent("Semi-auto Track Backward", bwdTime)
-                manvr3d.geometryHandler.clearSpotSelection()
-                manvr3d.geometryHandler.clearLinkSelection()
+                graphHandler.clearSpotSelection()
+                graphHandler.clearLinkSelection()
             }
         }, depressDelay = 250, textInFront = true, grabable = false)
 
@@ -429,31 +429,31 @@ class MenuBuilder(
         menu.addRow("Tracking Menu", attachLensToCellBtn, resetLensBtn)
 
         val selectBranchBtn = Button("Select Branch", command = {
-            geometryHandler.selectBranchFromSelection()
+            graphHandler.selectBranchFromSelection()
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         val markVerifiedBtn = Button("Mark Completed", command = {
-            geometryHandler.markSelectionVerified()
+            graphHandler.markSelectionVerified()
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", selectBranchBtn, markVerifiedBtn)
 
         val hideUnselectedBtn = Button("Hide Unselected", command = {
-            geometryHandler.hideUnselected()
+            geoHandler.hideUnselected()
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         val resetVisibilityBtn = Button("Reset Visibility", command = {
-            geometryHandler.resetVisibility()
+            geoHandler.resetVisibility()
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", hideUnselectedBtn, resetVisibilityBtn)
 
         val deleteUpwardBtn = Button("<-X Del", command = {
-            geometryHandler.deleteDirectionalAndUpdate(false)
+            graphHandler.deleteDirectionalAndUpdate(false)
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         val deleteDownwardBtn = Button("Del X->", command = {
-            geometryHandler.deleteDirectionalAndUpdate(true)
+            graphHandler.deleteDirectionalAndUpdate(true)
         }, depressDelay = 250, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", deleteUpwardBtn, deleteDownwardBtn)

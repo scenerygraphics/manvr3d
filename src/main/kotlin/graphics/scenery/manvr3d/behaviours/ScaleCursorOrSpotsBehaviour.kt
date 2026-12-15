@@ -9,7 +9,7 @@ class ScaleCursorOrSpotsBehaviour(val manvr3d: Manvr3dMain, val factor: Float): 
     private val spots = RefCollections.createRefList(manvr3d.mastodon.model.graph.vertices())
 
     override fun init(p0: Int, p1: Int) {
-        manvr3d.geometryHandler.collectSelectedSpots(manvr3d.currentTimepoint, spots)
+        manvr3d.graphHandler.collectSelectedSpots(manvr3d.currentTimepoint, spots)
     }
 
     override fun drag(p0: Int, p1: Int) {

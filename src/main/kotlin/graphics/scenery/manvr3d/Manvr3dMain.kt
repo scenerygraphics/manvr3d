@@ -115,6 +115,7 @@ class Manvr3dMain: TimepointObserver {
     //data sink stuff
     val sciviewWin: SciView
     val geometryHandler: GeometryHandler
+    val graphHandler: GraphHandler
     //sink scene graph structuring nodes
     val dataAxes: DataAxes
 
@@ -181,7 +182,7 @@ class Manvr3dMain: TimepointObserver {
     private val trainFlowAction: Action? = null
     private var neighborLinkingAction: Action? = null
 
-    lateinit var semiAutoTracker: SemiAutomaticTrackerWrapper
+    val semiAutoTracker: SemiAutomaticTrackerWrapper
 
     val fileLogger: FileStatsLogger
 
@@ -284,8 +285,13 @@ class Manvr3dMain: TimepointObserver {
 
         logger.info("volume node scale is ${volumeNode.spatialOrNull()?.scale}")
 
+        graphHandler = GraphHandler(mastodon, this)
         //add the sciview-side displaying handler for the spots
-        geometryHandler = GeometryHandler(sciviewWin, this, updateQueue, mastodon, volumeNode, volumeNode)
+        geometryHandler = GeometryHandler(
+            sciviewWin, this, mastodon, graphHandler,
+            volumeNode, volumeNode)
+
+        graphHandler.onSelectionChanged = { geometryHandler.refreshSelectionColors() }
 
         geometryHandler.showInstancedSpots(0, noTSColorizer)
         geometryHandler.showInstancedLinks(GeometryHandler.ColorMode.LUT)
@@ -383,7 +389,7 @@ class Manvr3dMain: TimepointObserver {
     /** Prepare all spots in the scene for ELEPHANT training. */
     fun stageSpots() {
         logger.info("Adding all spots to the true positive tag set...")
-        val tagResult = geometryHandler.applyTagToSpots("Detection", "tp")
+        val tagResult = graphHandler.applyTagToSpots("Detection", "tp")
         if (!tagResult) {
             logger.warn("Could not find tag or tag set! Please ensure both exist.")
         } else {
@@ -823,7 +829,7 @@ class Manvr3dMain: TimepointObserver {
             action = { result, _, _ ->
                 // Remove previous selections first
                 if (!addOnly) {
-                    geometryHandler.clearSpotSelection()
+                    graphHandler.clearSpotSelection()
                 }
                 result.matches.firstOrNull()?.let { match ->
                     (match.node as? InstancedNode.Instance)?.let {
@@ -846,7 +852,7 @@ class Manvr3dMain: TimepointObserver {
             handler.addKeyBinding("Move Instance", "SPACE")
 
             handler.addBehaviour("Select Branch", ClickBehaviour({ _, _ ->
-                geometryHandler.selectBranchFromSelection()
+                graphHandler.selectBranchFromSelection()
             }))
             handler.addKeyBinding("Select Branch", "shift SPACE")
         }
@@ -881,8 +887,8 @@ class Manvr3dMain: TimepointObserver {
         geometryHandler.mergeSpots(spots)
         fileLogger.incrementMerge()
         recordVREditEvent("Merge Selection")
-        geometryHandler.clearSpotSelection()
-        geometryHandler.clearLinkSelection()
+        graphHandler.clearSpotSelection()
+        graphHandler.clearLinkSelection()
         geometryHandler.showInstancedSpots(currentTimepoint, currentColorizer)
     }
 
@@ -898,9 +904,9 @@ class Manvr3dMain: TimepointObserver {
     fun deleteGraphAndUpdate() {
         val spots = RefCollections.createRefSet<Spot>(mastodon.model.graph.vertices())
         spots.addAll(mastodon.model.graph.vertices())
-        geometryHandler.deleteSpots(spots)
-        geometryHandler.clearSpotSelection()
-        geometryHandler.clearLinkSelection()
+        graphHandler.deleteSpots(spots)
+        graphHandler.clearSpotSelection()
+        graphHandler.clearLinkSelection()
         rebuildGeometry()
     }
 
@@ -909,7 +915,7 @@ class Manvr3dMain: TimepointObserver {
         val tp = mastodon.model.spatioTemporalIndex.getSpatialIndex(tp)
         val spots = RefCollections.createRefSet<Spot>(mastodon.model.graph.vertices())
         spots.addAll(tp)
-        geometryHandler.deleteSpots(spots)
+        graphHandler.deleteSpots(spots)
         rebuildGeometry()
     }
 
@@ -954,17 +960,17 @@ class Manvr3dMain: TimepointObserver {
 
             vrTracking = if (wantEyeTracking) {
                 // Try to establish a connection to the eyetrackers
-                val eyeTracking = EyeTracking(sciviewWin, this, geometryHandler, vrResolutionScale, updateQueue)
+                val eyeTracking = EyeTracking(sciviewWin, this,  vrResolutionScale, updateQueue)
                 if (eyeTracking.establishEyeTrackerConnection()) {
                     useEyeTracking = true
                     eyeTracking
                 } else {
                     // If connection failed, resort to default VR environment
                     useEyeTracking = false
-                    CellTrackingBase(sciviewWin, this, geometryHandler,  updateQueue, vrResolutionScale)
+                    CellTrackingBase(sciviewWin, this,   updateQueue, vrResolutionScale)
                 }
             } else {
-                CellTrackingBase(sciviewWin, this, geometryHandler, updateQueue, vrResolutionScale)
+                CellTrackingBase(sciviewWin, this,  updateQueue, vrResolutionScale)
             }
             sciviewWin.getSceneryRenderer()?.setRenderingQuality(RenderConfigReader.RenderingQuality.Low)
 
@@ -1023,6 +1029,19 @@ class Manvr3dMain: TimepointObserver {
     fun flashVolumeGrid() {
         val bg = volumeNode.children.filterIsInstance<BoundingGrid>()
         bg.firstOrNull()?.flashGrid()
+    }
+
+    /** Helper method for safe enqueueing. Will drop tasks if the [updateQueue] exceeds its capacity (currently 100),
+     * unless [isCritical] was set to true. */
+    fun enqueueUpdate(description: String, isCritical: Boolean = false, task: () -> Unit) {
+        if (!updateQueue.offer(task)) {
+            // Queue is full, now warn the user or execute if critical
+            if (isCritical) {
+                task.invoke()
+            } else {
+                logger.warn("Update queue full, dropping: $description")
+            }
+        }
     }
 
     private fun deregisterKeyboardHandlers() {

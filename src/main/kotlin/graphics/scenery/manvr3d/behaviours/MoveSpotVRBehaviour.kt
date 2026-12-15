@@ -46,7 +46,7 @@ class MoveSpotVRBehaviour(
         manvr3d.bdvNotifier?.lockUpdates = true
         currentControllerPos = manvr3d.sciviewToMastodonCoords(getTipPosition())
 
-        manvr3d.geometryHandler.collectSelectedSpots(manvr3d.currentTimepoint, movingSpots, adjacentEdges)
+        manvr3d.graphHandler.collectSelectedSpots(manvr3d.currentTimepoint, movingSpots, adjacentEdges)
         if (movingSpots.isEmpty()) return
         logger.debug("Started dragging ${movingSpots.size} spot in VR")
     }

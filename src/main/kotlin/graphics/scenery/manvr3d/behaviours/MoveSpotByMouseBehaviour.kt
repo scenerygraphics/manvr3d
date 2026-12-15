@@ -31,7 +31,7 @@ class MoveSpotByMouseBehaviour(
     override fun init(x: Int, y: Int) {
         distance = 0f
         val cam = cam ?: return
-        manvr3d.geometryHandler.collectSelectedSpots(manvr3d.currentTimepoint, movingSpots, edges)
+        manvr3d.graphHandler.collectSelectedSpots(manvr3d.currentTimepoint, movingSpots, edges)
         val anchor = movingSpots.firstOrNull()?.let { manvr3d.geometryHandler.findInstanceFromSpot(it) } ?: return
         distance = cam.spatial().position.distance(anchor.spatial().worldPosition())
         lastHit = hitAt(cam, x, y)

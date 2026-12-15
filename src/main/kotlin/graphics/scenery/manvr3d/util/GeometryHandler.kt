@@ -3,6 +3,7 @@ package graphics.scenery.manvr3d.util
 import graphics.scenery.*
 import graphics.scenery.attribute.material.DefaultMaterial
 import graphics.scenery.attribute.material.Material
+import graphics.scenery.manvr3d.GraphHandler
 import graphics.scenery.primitives.Arrow
 import graphics.scenery.primitives.Cylinder
 import graphics.scenery.utils.extensions.*
@@ -44,21 +45,22 @@ import kotlin.collections.set
 import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.time.TimeSource
+import kotlin.times
 
 /** Class that constructs 3D representations of spots and links/tracks in sciview from data provided by Mastodon
  * in the form of instanced geometry. Spots are represented as spheres, and track segments (links) are represented as cylinders.
  * It handles initialization, updates and actions like addition, deletion and movement of spots.
  * @param sv The sciview instance to use.
- * @param manvr3d An instance of manvr3d.
- * @param updateQueue Queue that executes scene updates sequentially in its own thread.
+ * @param manvr3d An instance of manvr3d
+ * @param graphHandler the [GraphHandler] connected to Mastodon
  * @param mastodon Instance of the Mastodon ProjectModel
  * @param sphereParentNode Parent node for the instanced spheres
  * @param linkParentNode Parent node for the instanced links */
 class GeometryHandler(
     val sv: SciView,
     val manvr3d: Manvr3dMain,
-    val updateQueue: LinkedBlockingQueue<() -> Unit>,
     val mastodon: ProjectModel,
+    val graphHandler: GraphHandler,
     val sphereParentNode: Node,
     val linkParentNode: Node
 ) {
@@ -162,18 +164,7 @@ class GeometryHandler(
      * - [SPOT] uses the spot color from the connected spot */
     enum class ColorMode { LUT, SPOT, UNCERTAINTY }
 
-    /** Helper method for safe enqueueing. Will drop tasks if the [updateQueue] exceeds its capacity (currently 100),
-     * unless [isCritical] was set to true. */
-    private fun enqueueUpdate(description: String, isCritical: Boolean = false, task: () -> Unit) {
-        if (!updateQueue.offer(task)) {
-            // Queue is full, now warn the user or execute if critical
-            if (isCritical) {
-                task.invoke()
-            } else {
-                logger.warn("Update queue full, dropping: $description")
-            }
-        }
-    }
+    
 
     /** Shows or initializes the main spot instance, publishes it to the scene and populates it
      * with instances from the current time-point, then adds color to them. */
@@ -181,7 +172,7 @@ class GeometryHandler(
         timepoint: Int = manvr3d.currentTimepoint,
         colorizer: GraphColorGenerator<Spot, Link> = manvr3d.currentColorizer
     ) {
-        enqueueUpdate("showInstancedSpots(tp=$timepoint)") {
+        manvr3d.enqueueUpdate("showInstancedSpots(tp=$timepoint)") {
             // Skip the rest if spots aren't visible
             if (!manvr3d.isSpotVisible) { return@enqueueUpdate }
             currentColorizer = colorizer
@@ -284,6 +275,8 @@ class GeometryHandler(
         for (i in index until spotPool.size) spotPool[i].visible = false
     }
 
+    private val verifiedColor = Vector4f(0.3f, 1f, 0.4f, 1f)
+
     private fun colorSpots() {
         val selection = mastodon.selectionModel
         val focusRef = mastodon.model.graph.vertexRef()
@@ -293,7 +286,7 @@ class GeometryHandler(
         elephantThreshold = ElephantMainSettingsManager.getInstance().forwardDefaultStyle.probThreshold
 
         // Check for the verified tags once, then use isVerified as a small lambda to check against the tag map
-        val isVerified = verifiedSpotCheck()
+        val isVerified = graphHandler.verifiedSpotCheck()
 
         for (spot in visibleSpots) {
             val inst = spotToInstanceMap[spot.internalPoolIndex] ?: continue
@@ -342,7 +335,7 @@ class GeometryHandler(
 
     /** Recolors spots and links from the Mastodon selection/focus state without touching the layout. */
     fun refreshSelectionColors() {
-        enqueueUpdate("refreshSelectionColors") {
+        manvr3d.enqueueUpdate("refreshSelectionColors") {
             mainSpotInstance?.let { main ->
                 if (!::visibleSpots.isInitialized) return@let
                 mastodon.model.graph.lock.readLock().lock()
@@ -359,7 +352,7 @@ class GeometryHandler(
 
     /** Grabs the current selection from Mastodon and hides all spots and edges that are not selected. */
     fun hideUnselected() {
-        enqueueUpdate("hideUnselected") {
+        manvr3d.enqueueUpdate("hideUnselected") {
             val sel = mastodon.selectionModel
             if (sel.selectedVertices.isEmpty() && sel.selectedEdges.isEmpty()) return@enqueueUpdate
             val keep = ConcurrentHashMap.newKeySet<Int>()
@@ -376,7 +369,7 @@ class GeometryHandler(
 
     /** Resets the visibility state by nulling [visibleFilter]. */
     fun resetVisibility() {
-        enqueueUpdate("resetVisibility") {
+        manvr3d.enqueueUpdate("resetVisibility") {
             visibleFilter = null
             updateSegmentVisibility()
             showInstancedSpots()
@@ -495,62 +488,6 @@ class GeometryHandler(
         return quaternion
     }
 
-    /** Takes a tag set name and a tag name and tries to apply it to the selected [spots]. Uses all spots if [spots] is null.
-     * Returns false if either name can't be found. */
-    fun applyTagToSpots(tagSetName: String, tagName: String, spots: List<Spot>? = null): Boolean {
-        val (ts, tag) = findTag(tagSetName, tagName) ?: return false
-        val tsModel = mastodon.model.tagSetModel
-        val spots = spots ?: mastodon.model.graph.vertices()
-        spots.forEach { s ->
-            tsModel.vertexTags.set(s, tag)
-            s.outgoingEdges().forEach {e ->
-                tsModel.edgeTags.set(e, tag)
-            }
-        }
-        return true
-    }
-
-    val VERIFIED_SET = "Status"
-    val VERIFIED_TAG = "Completed"
-    private val verifiedColor = Vector4f(0.3f, 1f, 0.4f, 1f)
-
-    private fun findTag(tagSetName: String, tagName: String): Pair<TagSetStructure.TagSet, TagSetStructure.Tag>? {
-        val ts = mastodon.model.tagSetModel.tagSetStructure.tagSets.find { it.name == tagSetName } ?: return null
-        val tag = ts.tags.find { it.label() == tagName } ?: return null
-        return ts to tag
-    }
-
-    /** Returns a cheap per-spot check. Resolve it once per color pass, not once per spot. */
-    private fun verifiedSpotCheck(): (Spot) -> Boolean {
-        val (ts, tag) = findTag(VERIFIED_SET, VERIFIED_TAG) ?: return { false }
-        val map = mastodon.model.tagSetModel.vertexTags.tags(ts)
-        return { map.get(it) == tag }
-    }
-    private fun verifiedLinkCheck(): (Link) -> Boolean {
-        val (ts, tag) = findTag(VERIFIED_SET, VERIFIED_TAG) ?: return { false }
-        val map = mastodon.model.tagSetModel.edgeTags.tags(ts)
-        return { map.get(it) == tag }
-    }
-
-    fun markSelectionVerified() {
-        enqueueUpdate("markSelectionVerified") {
-            val (_, tag) = findTag(VERIFIED_SET, VERIFIED_TAG) ?: run {
-                logger.warn("Tag set '$VERIFIED_SET' with tag '$VERIFIED_TAG' not found.")
-                return@enqueueUpdate
-            }
-            val selection = mastodon.selectionModel
-            if (selection.isEmpty) return@enqueueUpdate
-            val tags = mastodon.model.tagSetModel
-            selection.selectedEdges.forEach { tags.edgeTags.set(it, tag) }
-            selection.selectedVertices.forEach { s ->
-                tags.vertexTags.set(s, tag)
-                s.outgoingEdges().forEach { e -> if (selection.isSelected(e.target)) tags.edgeTags.set(e, tag) }
-            }
-            mastodon.model.setUndoPoint()
-            refreshSelectionColors()
-        }
-    }
-
     fun updateLensPosition(position: Vector3f) {
         manvr3d.volumeNode.lensingPosition = position
         sphere.lensingPosition = position
@@ -635,6 +572,118 @@ class GeometryHandler(
         }
     }
 
+    /** Extension function that allows setting [Spot] covariances via passing a [radius]. */
+    private fun Spot.setRadius(radius: Float) {
+        val rSquared = radius.toDouble() * radius.toDouble()
+        this.setCovariance(Array(3) { DoubleArray(3) }.also {
+            it[0][0] = rSquared
+            it[1][1] = rSquared
+            it[2][2] = rSquared
+        })
+    }
+
+    /** Takes the given spot that was already moved in the BDV window and moves it in Sciview.
+     * It also updates the connected edges and it is also called when a vertex is scaled on the BDV side. */
+    fun moveAndScaleSpotInSciview(spot: Spot) {
+         radiusCache.remove(spot.internalPoolIndex)
+        val selectedInstance = findInstanceFromSpot(spot)
+        val spotPosition = FloatArray(3)
+        spot.localize(spotPosition)
+        selectedInstance?.spatial {
+            position = Vector3f(spotPosition)
+            scale = Vector3f(sphereScaleFactor * getSpotRadius(spot))
+        }
+        val graph = mastodon.model.graph
+        val src = graph.vertexRef()
+        val tgt = graph.vertexRef()
+        spot.edges().forEach { e ->
+            findInstanceFromLink(e)?.let { setLinkTransform(e.getSource(src), e.getTarget(tgt), it) }
+        }
+        graph.releaseRef(src)
+        graph.releaseRef(tgt)
+        mainSpotInstance?.updateInstanceBuffers()
+        mainLinkInstance?.updateInstanceBuffers()
+    }
+
+    /** THIS IS A PURELY COSMETIC SETTING AND DOESN'T AFFECT THE TRUE RADIUS.
+     * Takes a single instance, looks for the corresponding spot in the current timepoint,
+     * and updates the instance's scale based on the current [sphereScaleFactor] and the spot's radius. */
+    private fun adjustSpotInstanceScale(inst: InstancedNode.Instance) {
+        findSpotFromInstance(inst)?.let { spot ->
+            inst.spatial().scale = Vector3f(sphereScaleFactor * getSpotRadius(spot))
+            inst.instancedParent.updateInstanceBuffers()
+        }
+    }
+
+    /** Scales the covariance of [spots] by [factor] (radius changes by sqrt(factor)) and updates their instances.
+     * Doesn't notify Mastodon, call [commitSpotChanges] once when the interaction ends. */
+    fun scaleSpots(spots: Collection<Spot>, factor: Float) {
+        val cov = Array(3) { DoubleArray(3) }
+        spots.forEach { spot ->
+            spot.getCovariance(cov)
+            for (row in cov) for (j in row.indices) row[j] *= factor.toDouble()
+            spot.setCovariance(cov)
+            radiusCache.remove(spot.internalPoolIndex)
+            findInstanceFromSpot(spot)?.spatial { scale = Vector3f(sphereScaleFactor * getSpotRadius(spot)) }
+        }
+        mainSpotInstance?.updateInstanceBuffers()
+    }
+
+    /** One-shot scaling of the selected spots in timepoint [tp], e.g. for keyboard shortcuts. */
+    fun scaleSelectedSpots(tp: Int, factor: Float) {
+        manvr3d.enqueueUpdate("scaleSelectedSpots") {
+            val spots = RefCollections.createRefList(mastodon.model.graph.vertices())
+            graphHandler.collectSelectedSpots(tp, spots)
+            if (spots.isEmpty()) return@enqueueUpdate
+            scaleSpots(spots, factor)
+            commitSpotChanges()
+        }
+    }
+
+    fun commitSpotChanges() {
+        mastodon.model.setUndoPoint()
+        mastodon.model.graph.notifyGraphChanged()
+    }
+
+    fun invalidateRadii() = radiusCache.clear()
+
+    /** Takes a list of Mastodon [Link]s, tries to find their corresponding instances and updates their transforms. */
+    fun updateLinkTransforms(edgeIndices: List<Int>) {
+        val graph = mastodon.model.graph
+        val edgeRef = graph.edgeRef()
+        val sourceRef = graph.vertexRef()
+        val targetRef = graph.vertexRef()
+
+        for (edgeIdx in edgeIndices) {
+            val edge = links[edgeIdx]?.link
+            if (edge != null ) {
+                sourceRef.refTo(edge.source)
+                targetRef.refTo(edge.target)
+
+                links[edgeIdx]?.let {
+                    setLinkTransform(sourceRef, targetRef, it.instance)
+                }
+            } else {
+                logger.warn("Couldn't find edge with index $edgeIdx for transform update.")
+            }
+        }
+        mainLinkInstance?.updateInstanceBuffers()
+        graph.releaseRef(sourceRef)
+        graph.releaseRef(targetRef)
+        graph.releaseRef(edgeRef)
+    }
+
+    /** Move [spots] by [delta] (Mastodon coords) in Mastodon and sciview, then update the [adjacentEdges]. */
+    fun moveSpots(spots: Collection<Spot>, delta: Vector3f, adjacentEdges: List<Int>) {
+        val d = delta.toFloatArray()
+        spots.forEach { spot ->
+            spot.move(d)
+            findInstanceFromSpot(spot)?.spatial { position = position + delta }
+        }
+        mainSpotInstance?.updateInstanceBuffers()
+        updateLinkTransforms(adjacentEdges)
+    }
+
     /** Returns a list of all spots within the given [radius] around the [origin] in the current [timepoint]. */
     private fun findSpotsInRange(
         timepoint: Int, origin: Vector3f, radius: Float, adjustedScale: Float = 1f,
@@ -661,9 +710,72 @@ class GeometryHandler(
         return spots
     }
 
+    /** Perform incremental nearest neighbor search in the current timepoint [timepoint],
+     * based on a position given by the VR controller [pos] and a search [radius].
+     * [addOnly] specifies whether to only add to the selection. If false, clicking away from a spot will deselect everything.
+     * [visualScale] adjust the search radius based on the visual scaling of the spots.
+     * @return a Pair of the first selected spot itself and a boolean if the selection was valid (within the spot radius). */
+    fun selectClosestSpotsVR(
+        pos: Vector3f,
+        timepoint: Int,
+        radius: Float,
+        addOnly: Boolean,
+        visualScale: Float = 1f
+    ): Pair<Spot?, Boolean> {
+        val start = TimeSource.Monotonic.markNow()
+        val localPos = manvr3d.sciviewToMastodonCoords(pos)
+        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius * visualScale
+        val spots = findSpotsInRange(timepoint, localPos, localRadius, visualScale, true)
+
+        if (!addOnly) {
+            // If we found nothing, this still clears the selection
+            graphHandler.clearSpotSelection(false)
+        }
+        spots.forEach { spot ->
+            graphHandler.selectSpot(spot)
+        }
+        logger.debug("Selecting spots in range took ${TimeSource.Monotonic.markNow() - start}")
+        refreshSelectionColors()
+        return Pair(spots.firstOrNull(), spots.isNotEmpty())
+    }
+
+    /** Search for edges within a [radius] around [pos]. If [addOnly] is true, new edges will be added to the selection,
+     * otherwise old selections will be cleared when a new selection event occurs. */
+    fun selectClosestEdgesVR (pos: Vector3f, radius: Float, addOnly: Boolean) {
+        val time = TimeSource.Monotonic.markNow()
+        val localPos = manvr3d.sciviewToMastodonCoords(pos)
+        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius
+
+        val tree = edgeCenterTree ?: return
+
+        val search = RadiusNeighborSearchOnKDTree(tree)
+
+        search.search(RealPoint(localPos.x.toDouble(),
+            localPos.y.toDouble(),
+            localPos.z.toDouble()),
+            // Add a bit of margin for selecting the edge centers
+            localRadius.toDouble() * 1.1, true)
+
+        val anyHit = search.numNeighbors() > 0
+        var linkNode: LinkNode
+
+        for (i in 0 until search.numNeighbors()) {
+            linkNode = search.getSampler(i).get()
+            // Skip edges that are invisible
+            if (!linkNode.instance.visible) continue
+            if (mastodon.selectionModel.isSelected(linkNode.link) && !addOnly) {
+                graphHandler.deselectLink(linkNode)
+            } else {
+                graphHandler.selectLink(linkNode)
+            }
+        }
+        refreshSelectionColors()
+        logger.debug("Selecting links took ${TimeSource.Monotonic.markNow() - time}, got ${search.numNeighbors()} hits")
+    }
+
     /** Iterates over all spots of a given timepoint [tp], checks whether there are overlapping spots and merges them. */
     fun mergeOverlappingSpots(tp: Int) {
-        enqueueUpdate("mergeOverlappingSpots(tp=$tp)") {
+        manvr3d.enqueueUpdate("mergeOverlappingSpots(tp=$tp)") {
             val graph = mastodon.model.graph
             mastodon.model.setUndoPoint()
             manvr3d.bdvNotifier?.lockUpdates = true
@@ -692,8 +804,8 @@ class GeometryHandler(
                 }
             }
             mastodon.model.graph.releaseRef(currentSpot)
-            clearSpotSelection()
-            clearLinkSelection()
+            graphHandler.clearSpotSelection()
+            graphHandler.clearLinkSelection()
             manvr3d.bdvNotifier?.lockUpdates = false
             manvr3d.fileLogger.incrementMerge()
         }
@@ -772,303 +884,6 @@ class GeometryHandler(
         manvr3d.bdvNotifier?.lockUpdates = false
     }
 
-    /** Extension function that allows setting [Spot] covariances via passing a [radius]. */
-    private fun Spot.setRadius(radius: Float) {
-        val rSquared = radius.toDouble() * radius.toDouble()
-        this.setCovariance(Array(3) { DoubleArray(3) }.also {
-            it[0][0] = rSquared
-            it[1][1] = rSquared
-            it[2][2] = rSquared
-        })
-    }
-
-    /** Perform incremental nearest neighbor search in the current timepoint [timepoint],
-     * based on a position given by the VR controller [pos] and a search [radius].
-     * [addOnly] specifies whether to only add to the selection. If false, clicking away from a spot will deselect everything.
-     * [visualScale] adjust the search radius based on the visual scaling of the spots.
-     * @return a Pair of the first selected spot itself and a boolean if the selection was valid (within the spot radius). */
-    fun selectClosestSpotsVR(
-        pos: Vector3f,
-        timepoint: Int,
-        radius: Float,
-        addOnly: Boolean,
-        visualScale: Float = 1f
-    ): Pair<Spot?, Boolean> {
-        val start = TimeSource.Monotonic.markNow()
-        val localPos = manvr3d.sciviewToMastodonCoords(pos)
-        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius * visualScale
-        val spots = findSpotsInRange(timepoint, localPos, localRadius, visualScale, true)
-
-        if (!addOnly) {
-            // If we found nothing, this still clears the selection
-            clearSpotSelection(false)
-        }
-        spots.forEach { spot ->
-            selectSpot(spot)
-        }
-        logger.debug("Selecting spots in range took ${TimeSource.Monotonic.markNow() - start}")
-//        manvr3d.vrTracking.graphViewer.onSelectionChanged()
-        refreshSelectionColors()
-        return Pair(spots.firstOrNull(), spots.isNotEmpty())
-    }
-
-    /** Search for edges within a [radius] around [pos]. If [addOnly] is true, new edges will be added to the selection,
-     * otherwise old selections will be cleared when a new selection event occurs. */
-    fun selectClosestEdgesVR (pos: Vector3f, radius: Float, addOnly: Boolean) {
-        val time = TimeSource.Monotonic.markNow()
-        val localPos = manvr3d.sciviewToMastodonCoords(pos)
-        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius
-
-        val tree = edgeCenterTree ?: return
-
-        val search = RadiusNeighborSearchOnKDTree(tree)
-
-        search.search(RealPoint(localPos.x.toDouble(),
-            localPos.y.toDouble(),
-            localPos.z.toDouble()),
-            // Add a bit of margin for selecting the edge centers
-            localRadius.toDouble() * 1.1, true)
-
-        val anyHit = search.numNeighbors() > 0
-        var linkNode: LinkNode
-
-        for (i in 0 until search.numNeighbors()) {
-            linkNode = search.getSampler(i).get()
-            // Skip edges that are invisible
-            if (!linkNode.instance.visible) continue
-            if (mastodon.selectionModel.isSelected(linkNode.link) && !addOnly) {
-                deselectLink(linkNode)
-            } else {
-                selectLink(linkNode)
-            }
-        }
-        refreshSelectionColors()
-
-        logger.debug("Selecting links took ${TimeSource.Monotonic.markNow() - time}, got ${search.numNeighbors()} hits")
-    }
-
-    private fun selectSpot(spot: Spot) = mastodon.selectionModel.setSelected(spot, true)
-
-    private fun deselectSpot(spot: Spot) = mastodon.selectionModel.setSelected(spot, false)
-
-    private fun selectLink(linkNode: LinkNode) = mastodon.selectionModel.setSelected(linkNode.link, true)
-
-    private fun deselectLink(linkNode: LinkNode) = mastodon.selectionModel.setSelected(linkNode.link, false)
-
-
-    fun selectBranchFromSelection() {
-        val graph = mastodon.model.graph
-        val selection = mastodon.selectionModel
-        // Grab all selected spots, or source spots from selected edges
-        val seeds = RefCollections.createRefSet(graph.vertices())
-        seeds.addAll(selection.selectedVertices)
-        selection.selectedEdges.forEach { seeds.add(it.source) }
-        if (seeds.isEmpty()) { return }
-
-        val branch = RefCollections.createRefSet(graph.vertices())
-
-        // Traverse all selected spots, gather the branch of them only if they weren't traversed yet
-        seeds.forEach { spot ->
-            if (!branch.contains(spot)) {
-                branch.addAll(gatherLineage(spot))
-            }
-        }
-
-        // Now also prepare the edge selection
-        val edges = RefCollections.createRefSet(graph.edges())
-        branch.forEach { edges.addAll(it.outgoingEdges()) }
-
-        // Set all newly found spots and edges to selected
-        selection.pauseListeners()
-        selection.setVerticesSelected(branch, true)
-        selection.setEdgesSelected(edges, true)
-        selection.resumeListeners()
-        refreshSelectionColors()
-    }
-
-    /** Deletes the passed spots from the graph. */
-    fun deleteSpots(spots: RefSet<Spot>) {
-        enqueueUpdate("deleteSpots(count=${spots.size})") {
-            editGraph {
-                spots.forEach {
-                    mastodon.model.graph.remove(it)
-                    logger.debug("Deleted spot {}", it)
-                }
-                manvr3d.fileLogger.incrementSpotDeleted()
-            }
-            clearSpotSelection()
-        }
-    }
-
-    fun clearSpotSelection(updateColors: Boolean = true) {
-        mastodon.focusModel.focusVertex(null)
-        mastodon.selectionModel.clearSelection()
-        mastodon.highlightModel.clearHighlight()
-        // If a selection was present, this label text was "Del" -> change it back to default
-        if (manvr3d.isVRactive) {
-            manvr3d.vrTracking.buttonMapper.let {
-                it.mapper.updateLabel(it.ADD_DELETE_RESET, "Add", it.defaultColor)
-            }
-        }
-        if (updateColors) {
-            refreshSelectionColors()
-        }
-    }
-
-    fun clearLinkSelection() {
-        mastodon.selectionModel.clearSelection()
-        mastodon.highlightModel.clearHighlight()
-        if (manvr3d.isVRactive) {
-            manvr3d.vrTracking.buttonMapper.let {
-                it.mapper.updateLabel(it.ADD_DELETE_RESET, "Add", it.defaultColor)
-            }
-        }
-        refreshSelectionColors()
-    }
-
-    /** Delete this spot and everything before or after it, depending on [downward]. Ancestors are only deleted
-     * until the next encountered division. Descendants are deleted including child branches. */
-    fun deleteDirectionalAndUpdate(downward: Boolean) {
-        val graph = manvr3d.mastodon.model.graph
-        val selected = mastodon.selectionModel.selectedVertices
-        val spotList = RefCollections.createRefSet(graph.vertices())
-        val spotRef = graph.vertexRef()
-        selected.forEach { spot ->
-            spotRef.refTo(spot)
-            val list = if (!downward) {
-                gatherAncestorsUntilDivision(spot)
-            } else {
-                gatherDescendants(spot)
-            }
-            list.forEach { s ->
-                if (s !in spotList) {
-                    spotList.add(s)
-                }
-            }
-        }
-        graph.releaseRef(spotRef)
-        deleteSpots(spotList)
-    }
-
-    /** Takes the given spot that was already moved in the BDV window and moves it in Sciview.
-     * It also updates the connected edges and it is also called when a vertex is scaled on the BDV side. */
-    fun moveAndScaleSpotInSciview(spot: Spot) {
-         radiusCache.remove(spot.internalPoolIndex)
-        val selectedInstance = findInstanceFromSpot(spot)
-        val spotPosition = FloatArray(3)
-        spot.localize(spotPosition)
-        selectedInstance?.spatial {
-            position = Vector3f(spotPosition)
-            scale = Vector3f(sphereScaleFactor * getSpotRadius(spot))
-        }
-        val graph = mastodon.model.graph
-        val src = graph.vertexRef()
-        val tgt = graph.vertexRef()
-        spot.edges().forEach { e ->
-            findInstanceFromLink(e)?.let { setLinkTransform(e.getSource(src), e.getTarget(tgt), it) }
-        }
-        graph.releaseRef(src)
-        graph.releaseRef(tgt)
-        mainSpotInstance?.updateInstanceBuffers()
-        mainLinkInstance?.updateInstanceBuffers()
-    }
-
-    /** THIS IS A PURELY COSMETIC SETTING AND DOESN'T AFFECT THE TRUE RADIUS.
-     * Takes a single instance, looks for the corresponding spot in the current timepoint,
-     * and updates the instance's scale based on the current [sphereScaleFactor] and the spot's radius. */
-    private fun adjustSpotInstanceScale(inst: InstancedNode.Instance) {
-        findSpotFromInstance(inst)?.let { spot ->
-            inst.spatial().scale = Vector3f(sphereScaleFactor * getSpotRadius(spot))
-            inst.instancedParent.updateInstanceBuffers()
-        }
-    }
-
-    /** Scales the covariance of [spots] by [factor] (radius changes by sqrt(factor)) and updates their instances.
-     * Doesn't notify Mastodon, call [commitSpotChanges] once when the interaction ends. */
-    fun scaleSpots(spots: Collection<Spot>, factor: Float) {
-        val cov = Array(3) { DoubleArray(3) }
-        spots.forEach { spot ->
-            spot.getCovariance(cov)
-            for (row in cov) for (j in row.indices) row[j] *= factor.toDouble()
-            spot.setCovariance(cov)
-            radiusCache.remove(spot.internalPoolIndex)
-            findInstanceFromSpot(spot)?.spatial { scale = Vector3f(sphereScaleFactor * getSpotRadius(spot)) }
-        }
-        mainSpotInstance?.updateInstanceBuffers()
-    }
-
-    /** One-shot scaling of the selected spots in timepoint [tp], e.g. for keyboard shortcuts. */
-    fun scaleSelectedSpots(tp: Int, factor: Float) {
-        enqueueUpdate("scaleSelectedSpots") {
-            val spots = RefCollections.createRefList(mastodon.model.graph.vertices())
-            collectSelectedSpots(tp, spots)
-            if (spots.isEmpty()) return@enqueueUpdate
-            scaleSpots(spots, factor)
-            commitSpotChanges()
-        }
-    }
-
-    fun commitSpotChanges() {
-        mastodon.model.setUndoPoint()
-        mastodon.model.graph.notifyGraphChanged()
-    }
-
-    fun invalidateRadii() = radiusCache.clear()
-
-    /** Takes a list of Mastodon [Link]s, tries to find their corresponding instances and updates their transforms. */
-    fun updateLinkTransforms(edgeIndices: List<Int>) {
-        val graph = mastodon.model.graph
-        val edgeRef = graph.edgeRef()
-        val sourceRef = graph.vertexRef()
-        val targetRef = graph.vertexRef()
-
-        for (edgeIdx in edgeIndices) {
-            val edge = links[edgeIdx]?.link
-            if (edge != null ) {
-                sourceRef.refTo(edge.source)
-                targetRef.refTo(edge.target)
-
-                links[edgeIdx]?.let {
-                    setLinkTransform(sourceRef, targetRef, it.instance)
-                }
-            } else {
-                logger.warn("Couldn't find edge with index $edgeIdx for transform update.")
-            }
-        }
-        mainLinkInstance?.updateInstanceBuffers()
-        graph.releaseRef(sourceRef)
-        graph.releaseRef(targetRef)
-        graph.releaseRef(edgeRef)
-    }
-
-    /** Move [spots] by [delta] (Mastodon coords) in Mastodon and sciview, then update the [adjacentEdges]. */
-    fun moveSpots(spots: Collection<Spot>, delta: Vector3f, adjacentEdges: List<Int>) {
-        val d = delta.toFloatArray()
-        spots.forEach { spot ->
-            spot.move(d)
-            findInstanceFromSpot(spot)?.spatial { position = position + delta }
-        }
-        mainSpotInstance?.updateInstanceBuffers()
-        updateLinkTransforms(adjacentEdges)
-    }
-
-    /** Fills [spots] with the selected spots of timepoint [tp] and [adjacentEdges] with their adjacent edge indices. */
-    fun collectSelectedSpots(tp: Int, spots: RefList<Spot>, adjacentEdges: MutableList<Int>? = null) {
-        spots.clear()
-        mastodon.selectionModel.selectedVertices.forEach {
-            if (it.timepoint == tp) spots.add(it)
-        }
-        adjacentEdges?.let { edges ->
-            edges.clear()
-            spots.forEach { s ->
-                s.edges().forEach {
-                    edges.add(it.internalPoolIndex)
-                }
-            }
-        }
-
-    }
-
     /** Sort a list of instances by their distance to a given [origin] position (e.g. of the camera)
      * @return a sorted copy of the mutable instance list.*/
     fun sortInstancesByDistance(
@@ -1084,7 +899,7 @@ class GeometryHandler(
 
 
     fun updateSphereInstanceScales() {
-        enqueueUpdate("updateSphereInstanceScales") {
+        manvr3d.enqueueUpdate("updateSphereInstanceScales") {
             if (!::visibleSpots.isInitialized) return@enqueueUpdate
             for (spot in visibleSpots) {
                 findInstanceFromSpot(spot)?.spatial { scale = Vector3f(sphereScaleFactor * getSpotRadius(spot)) }
@@ -1124,7 +939,7 @@ class GeometryHandler(
     fun showInstancedLinks(
         colorMode: ColorMode = currentColorMode
     ) {
-        enqueueUpdate("showInstancedLinks()") {
+        manvr3d.enqueueUpdate("showInstancedLinks()") {
             // Skip the rest if links aren't visible
             if (!manvr3d.isTrackVisible) {
                 return@enqueueUpdate
@@ -1353,7 +1168,7 @@ class GeometryHandler(
             }
         }
 
-        val isVerified = verifiedLinkCheck()
+        val isVerified = graphHandler.verifiedLinkCheck()
         links.forEach {
             if (isVerified(it.link)) {
                 it.instance.instancedProperties["Color"] = { verifiedColor }
@@ -1400,7 +1215,7 @@ class GeometryHandler(
 
     /** Send a list of tracked points from sciview to Mastodon, stored in [trackPointList]. */
     fun addTrackToMastodon(trackPointList: MutableList<TrackedPoint>) {
-        enqueueUpdate("addTrackToMastodon(points=${trackPointList.size})") {
+        manvr3d.enqueueUpdate("addTrackToMastodon(points=${trackPointList.size})") {
             val graph = mastodon.model.graph
             val prevVertex = graph.vertexRef()
             val vertex = graph.vertexRef()
@@ -1443,7 +1258,7 @@ class GeometryHandler(
             // Once we send the new track to Mastodon, we can assume we no longer need the previews and can clear them
             mainLinkInstance?.instances?.removeAll(linkPreviewList.map { it.instance }.toSet())
             linkPreviewList.clear()
-            clearSpotSelection()
+            graphHandler.clearSpotSelection()
         }
     }
 
@@ -1451,7 +1266,7 @@ class GeometryHandler(
         list: List<Pair<Vector3f, SpineGraphVertex>>?,
         cursorRadius: Float
     ) {
-        enqueueUpdate("addEyeTrackToMastodon(points=${list?.size})") {
+        manvr3d.enqueueUpdate("addEyeTrackToMastodon(points=${list?.size})") {
             val graph = mastodon.model.graph
             var prevVertex = graph.vertexRef()
             manvr3d.bdvNotifier?.lockUpdates = true
@@ -1473,217 +1288,6 @@ class GeometryHandler(
             }
         }
     }
-
-    /** Runs [block] under the graph write lock with BDV updates paused, sets an undo point and notifies listeners. */
-    private inline fun editGraph(block: () -> Unit) {
-        val graph = mastodon.model.graph
-        manvr3d.bdvNotifier?.lockUpdates = true
-        graph.lock.writeLock().lock()
-        try {
-            block()
-            mastodon.model.setUndoPoint()
-        } finally {
-            graph.lock.writeLock().unlock()
-            manvr3d.bdvNotifier?.lockUpdates = false
-            graph.notifyGraphChanged()
-        }
-    }
-
-    /** Deletes selected spots/edges, or adds a new spot if nothing is selected (same VR button for both).
-     * @param tp the current timepoint
-     * @param radius of the spot
-     * @param sciviewPos position indicating where to add the spot. Uses sciview space if [isWorldSpace] is true, otherwise
-     * assumes Mastodon coordinates.
-     * @param deleteBranch deletes the whole lineage of each selected spot/edge instead of just the element. */
-    fun addOrRemoveSpotsAndEdges(tp: Int, sciviewPos: Vector3f, radius: Float, deleteBranch: Boolean, isWorldSpace: Boolean) {
-        enqueueUpdate("addOrRemoveSpotsAndEdges(tp=$tp)") {
-            val selection = mastodon.selectionModel
-            val hadSelection = !selection.selectedVertices.isEmpty() || !selection.selectedEdges.isEmpty()
-            if (!selection.selectedVertices.isEmpty()) {
-                deleteSelectedSpots(deleteBranch)
-            }
-            // Deleting spots also removes their edges, so check again
-            if (!selection.selectedEdges.isEmpty()) {
-                deleteSelectedEdges(deleteBranch)
-            }
-            if (!hadSelection) {
-                addSpot(tp, sciviewPos, radius, isWorldSpace)
-            }
-        }
-    }
-
-    /** Delete either the selected spots or delete all connected spots as well if [deleteBranch] is true. */
-    private fun deleteSelectedSpots(deleteBranch: Boolean) {
-        val graph = mastodon.model.graph
-        if (deleteBranch) {
-            logger.info("Deleting the whole branch...")
-            editGraph {
-                // Fully collected before the first removal, so the live selection set can change safely afterwards
-                collectLineages(mastodon.selectionModel.selectedVertices).forEach { graph.remove(it) }
-            }
-            manvr3d.fileLogger.incrementBranchDeleted()
-            manvr3d.recordVREditEvent("Branch deleted")
-        } else {
-            deleteSpots(mastodon.selectionModel.selectedVertices)
-            manvr3d.recordVREditEvent("Spots deleted")
-        }
-        clearSpotSelection()
-    }
-
-    /** Delete either the selected edges or delete all connected spots as well if [deleteBranch] is true. */
-    private fun deleteSelectedEdges(deleteBranch: Boolean) {
-        val graph = mastodon.model.graph
-        editGraph {
-            // Copy first: removing edges also removes them from the live selection set
-            val edges = RefCollections.createRefSet(graph.edges())
-            edges.addAll(mastodon.selectionModel.selectedEdges)
-            if (deleteBranch) {
-                val sourceRef = graph.vertexRef()
-                val sources = RefCollections.createRefSet(graph.vertices())
-                edges.forEach { sources.add(it.getSource(sourceRef)) }
-                graph.releaseRef(sourceRef)
-                collectLineages(sources).forEach { graph.remove(it) }
-            } else {
-                edges.forEach { graph.remove(it) }
-            }
-        }
-        if (deleteBranch) {
-            manvr3d.fileLogger.incrementBranchDeleted()
-            manvr3d.recordVREditEvent("Branch deleted")
-        } else {
-            manvr3d.fileLogger.incrementEdgeDeleted()
-            manvr3d.recordVREditEvent("Edges deleted")
-        }
-        clearLinkSelection()
-    }
-
-    /** Add a spot to Mastodon.
-     * @param tp the current timepoint
-     * @param radius of the spot
-     * @param sciviewPos position indicating where to add the spot. Uses sciview space if [isWorldSpace] is true, otherwise
-     * assumes Mastodon coordinates. */
-    private fun addSpot(tp: Int, sciviewPos: Vector3f, radius: Float, isWorldSpace: Boolean) {
-        val graph = mastodon.model.graph
-        val pos = if (isWorldSpace) manvr3d.sciviewToMastodonCoords(sciviewPos) else sciviewPos
-        val bb = manvr3d.volumeNode.boundingBox
-        if (bb == null) {
-            logger.warn("Not adding new spot, volume has no bounding box!")
-            return
-        }
-        if (!bb.isInside(pos)) {
-            logger.warn("Not adding new spot, $pos is outside the volume!")
-            manvr3d.flashVolumeGrid()
-            return
-        }
-        val localRadius = manvr3d.sciviewToMastodonScale().max() * radius
-        editGraph {
-            val spotRef = graph.vertexRef()
-            val spot = graph.addVertex(spotRef).init(tp, pos.toDoubleArray(), localRadius.toDouble())
-            // Mark manually added spots as fully confident if a quality feature exists
-            manvr3d.qualityFeature?.set(spot, 1.0)
-            graph.releaseRef(spotRef)
-        }
-        logger.info("Added new spot at position $pos, radius is $localRadius")
-        manvr3d.fileLogger.incrementSpotAdded()
-        manvr3d.recordVREditEvent("Spot added")
-    }
-
-    /** Root of the track containing [start]. Follows the first parent on merges. */
-    private fun findRoot(start: Spot, ref: Spot): Spot {
-        val graph = mastodon.model.graph
-        val parentRef = graph.vertexRef()
-        ref.refTo(start)
-        while (ref.incomingEdges().size() > 0) {
-            ref.incomingEdges().first().getSource(parentRef)
-            ref.refTo(parentRef)
-        }
-        graph.releaseRef(parentRef)
-        return ref
-    }
-
-    /** [start] and everything below it, including all sub-branches. */
-    fun gatherDescendants(start: Spot): RefSet<Spot> {
-        val graph = mastodon.model.graph
-        val result = RefCollections.createRefSet(graph.vertices())
-        val stack = RefCollections.createRefStack(graph.vertices())
-        val currentRef = graph.vertexRef()
-        val targetRef = graph.vertexRef()
-        stack.push(start)
-        while (!stack.isEmpty()) {
-            val current = stack.pop(currentRef)
-            // Merges: skip spots already reached through another parent
-            if (!result.add(current)) continue
-            current.outgoingEdges().forEach { edge -> stack.push(edge.getTarget(targetRef)) }
-        }
-        graph.releaseRef(currentRef)
-        graph.releaseRef(targetRef)
-        return result
-    }
-
-    /** The whole lineage tree [spot] belongs to. */
-    fun gatherLineage(spot: Spot): RefSet<Spot> {
-        val rootRef = mastodon.model.graph.vertexRef()
-        val result = gatherDescendants(findRoot(spot, rootRef))
-        mastodon.model.graph.releaseRef(rootRef)
-        return result
-    }
-
-    /** Union of the lineages of all [starts]. Skips starts already covered by an earlier lineage. */
-    private fun collectLineages(starts: Collection<Spot>): RefSet<Spot> {
-        val result = RefCollections.createRefSet(mastodon.model.graph.vertices())
-        for (start in starts) {
-            if (start in result) continue
-            result.addAll(gatherLineage(start))
-        }
-        return result
-    }
-
-    /** [start] and its ancestors, stopping before the first division or merge, so that sister lineages stay intact. */
-    fun gatherAncestorsUntilDivision(start: Spot): RefList<Spot> {
-        val graph = mastodon.model.graph
-        val result = RefCollections.createRefList(graph.vertices())
-        val currentRef = graph.vertexRef()
-        val parentRef = graph.vertexRef()
-        currentRef.refTo(start)
-        result.add(currentRef)
-        while (currentRef.incomingEdges().size() == 1) {
-            currentRef.incomingEdges().first().getSource(parentRef)
-            if (parentRef.outgoingEdges().size() > 1) break
-            result.add(parentRef)
-            currentRef.refTo(parentRef)
-        }
-        graph.releaseRef(currentRef)
-        graph.releaseRef(parentRef)
-        return result
-    }
-
-    /** One path through [start]: all ancestors up to the root, then descendants following the first child.
-     * Never contains two spots in the same timepoint, so it's safe to use for following a single cell. */
-    fun gatherSinglePath(start: Spot): RefList<Spot> {
-        val graph = mastodon.model.graph
-        val result = RefCollections.createRefList(graph.vertices())
-        val currentRef = graph.vertexRef()
-        val nextRef = graph.vertexRef()
-        currentRef.refTo(start)
-        result.add(currentRef)
-        // move upwards and gather all ancestors
-        while (currentRef.incomingEdges().size() > 0) {
-            currentRef.incomingEdges().first().getSource(nextRef)
-            result.add(nextRef)
-            currentRef.refTo(nextRef)
-        }
-        // move downwards and gather all children
-        currentRef.refTo(start)
-        while (currentRef.outgoingEdges().size() > 0) {
-            currentRef.outgoingEdges().first().getTarget(nextRef)
-            result.add(nextRef)
-            currentRef.refTo(nextRef)
-        }
-        graph.releaseRef(currentRef)
-        graph.releaseRef(nextRef)
-        return result
-    }
-
 
     /** Adds a single link instance to the scene for visual feedback during controller based tracking.
      * No data are sent to Mastodon yet, but we keep track of the points in local space in a [trackPointList]. */

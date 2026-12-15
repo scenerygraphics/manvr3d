@@ -14,6 +14,7 @@ class ControllerTrackBehaviour(val context: CellTrackingBase) : DragBehaviour {
 
     private val cursor = context.cursor
     private val geometryHandler = context.geometryHandler
+    private val graphHandler = context.manvr3d.graphHandler
     private val buttonMapper = context.buttonMapper
     private val volume = context.volume
     private val playDirection = context.playDirection
@@ -36,8 +37,8 @@ class ControllerTrackBehaviour(val context: CellTrackingBase) : DragBehaviour {
             context.trackPointList.clear()
             cursor.setColor(context.cursorTrackingColor)
             // Also ensure nothing is selected
-            geometryHandler.clearSpotSelection()
-            geometryHandler.clearLinkSelection()
+            graphHandler.clearSpotSelection()
+            graphHandler.clearLinkSelection()
             buttonMapper.let {
                 it.mapper.updateLabel(it.ADD_DELETE_RESET, "Stop", it.trackingColor)
             }

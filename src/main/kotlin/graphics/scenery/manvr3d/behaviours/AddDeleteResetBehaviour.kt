@@ -27,7 +27,7 @@ class AddDeleteResetBehavior(val context: CellTrackingBase) : DragBehaviour {
         // If the button was pressed for more than 0.5s, delete the branch
         if (System.currentTimeMillis() - start > 500 && !wasExecuted) {
             val p = context.cursor.getPosition()
-            context.manvr3d.geometryHandler.addOrRemoveSpotsAndEdges(
+            context.manvr3d.graphHandler.addOrRemoveSpotsAndEdges(
                 context.volume.currentTimepoint,
                 p,
                 context.cursor.radius,
@@ -44,7 +44,7 @@ class AddDeleteResetBehavior(val context: CellTrackingBase) : DragBehaviour {
             val p = context.cursor.getPosition()
             logger.debug("Got cursor position: $p")
             if (!wasExecuted) {
-                context.geometryHandler.addOrRemoveSpotsAndEdges(
+                context.manvr3d.graphHandler.addOrRemoveSpotsAndEdges(
                     context.volume.currentTimepoint,
                     p,
                     context.cursor.radius,

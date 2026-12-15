@@ -55,17 +55,18 @@ import kotlin.math.sqrt
  * as used by [EyeTracking], and registers controller bindings via [inputSetup].
  * @param sciview The [SciView] instance to use
  * @param manvr3d An instance of [Manvr3dMain], used for interactions with the Mastodon data structure
- * @param geometryHandler The [GeometryHandler] that handles spheres (cells) and cylinders (track segments)
  * @param resolutionScale Allows rendering the VR window at higher or lower resolution than natively supported
  */
 open class CellTrackingBase(
     open var sciview: SciView,
     open var manvr3d: Manvr3dMain,
-    open var geometryHandler: GeometryHandler,
     val updateQueue: LinkedBlockingQueue<() -> Unit>,
     val resolutionScale: Float = 1f
 ): TimepointObservable() {
     val logger by lazyLogger()
+
+    val geometryHandler = manvr3d.geometryHandler
+    val graphHandler = manvr3d.graphHandler
 
     lateinit var sessionId: String
     lateinit var sessionDirectory: Path
@@ -278,8 +279,8 @@ open class CellTrackingBase(
     var isLensingActive = false
         set(value) {
             manvr3d.volumeNode.slicingMode = if (value) Volume.SlicingMode.LensingSmooth else Volume.SlicingMode.None
-            manvr3d.geometryHandler.sphere.enableLens = value
-            manvr3d.geometryHandler.cylinder.enableLens = value
+            geometryHandler.sphere.enableLens = value
+            geometryHandler.cylinder.enableLens = value
             field = value
         }
 
@@ -311,7 +312,7 @@ open class CellTrackingBase(
                 ?: return
         selectedTrackForLens.clear()
         // Get a single track through the selected spot, including all ancestors and the sub-branches of the first child
-        for (spot in manvr3d.geometryHandler.gatherSinglePath(selected)) {
+        for (spot in graphHandler.gatherSinglePath(selected)) {
             selectedTrackForLens[spot.timepoint] = spot.internalPoolIndex
         }
         wantLensAtCell = true
@@ -322,7 +323,7 @@ open class CellTrackingBase(
     fun changeLensingRadius(factor: Float) {
         val oldRadius = manvr3d.volumeNode.lensingRadius
         val newRadius = oldRadius * factor
-        manvr3d.geometryHandler.updateGeometryLensRadius(newRadius)
+        geometryHandler.updateGeometryLensRadius(newRadius)
         manvr3d.volumeNode.lensingRadius = newRadius
     }
 
@@ -332,7 +333,7 @@ open class CellTrackingBase(
             while (sciview.running && manvr3d.isVRactive) {
                 if (isLensingActive) {
                     val pos = if (wantLensAtCell) lensPosition else cursor.getPosition()
-                    manvr3d.geometryHandler.updateLensPosition(pos)
+                    geometryHandler.updateLensPosition(pos)
                     Thread.sleep(20)
                 } else {
                     Thread.sleep(200)
