@@ -32,11 +32,10 @@ import graphics.scenery.manvr3d.behaviours.MoveSpotVRBehaviour
 import graphics.scenery.manvr3d.behaviours.ScaleCursorOrSpotsBehaviour
 import graphics.scenery.manvr3d.behaviours.TimepointScrollBehaviour
 import graphics.scenery.manvr3d.ui.MenuBuilder
-import graphics.scenery.manvr3d.util.GeometryHandler
 import graphics.scenery.utils.TimepointObservable
 import graphics.scenery.manvr3d.util.SpineMetadata
 import graphics.scenery.manvr3d.util.CellTrackingButtonMapper
-import graphics.scenery.manvr3d.ui.GraphViewer
+import graphics.scenery.manvr3d.ui.BranchViewer
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import org.joml.Vector4f
@@ -110,7 +109,7 @@ open class CellTrackingBase(
 
     lateinit var leftVRMenu: VRFloatingMenu
 
-    lateinit var graphViewer: GraphViewer
+    lateinit var branchViewer: BranchViewer
 
     var enableTrackingPreview = true
 
@@ -208,7 +207,7 @@ open class CellTrackingBase(
                             val menuBuilder = MenuBuilder(manvr3d, leftVRMenu)
                             menuBuilder.buildAll()
 
-                            graphViewer = GraphViewer(sciview, manvr3d.mastodon, hmd,
+                            branchViewer = BranchViewer(sciview, manvr3d.mastodon, hmd,
                                 cursor, sciview.camera, updateQueue, manvr3d,
                                 {
                                     (it.boundingBox?.worldCenter ?: Vector3f()) + Vector3f(0.15f, 0.1f, -0.2f)
@@ -379,7 +378,7 @@ open class CellTrackingBase(
             Quaternionf().rotateX(Math.toRadians(-45.0).toFloat()),
             { delta ->
                 leftVRMenu.grabber.nudgeHandlePosition(delta)
-                graphViewer.grabber.nudgeHandlePosition(delta)
+                branchViewer.grabber.nudgeHandlePosition(delta)
             }
         )
 
@@ -420,7 +419,7 @@ open class CellTrackingBase(
 
         val graphViewClick = ClickBehaviour { _, _ ->
             if (!cursor.showPointer) {return@ClickBehaviour}
-            graphViewer.clickHovered()
+            branchViewer.clickHovered()
         }
 
         hmd.addKeyBinding("graph view click", TrackerRole.RightHand, OpenXRHMD.OpenXRButton.Trigger)
@@ -462,7 +461,7 @@ open class CellTrackingBase(
             grabButtonManager,
             onDrag = { delta ->
                 leftVRMenu.grabber.nudgeHandlePosition(delta)
-                graphViewer.grabber.nudgeHandlePosition(delta)
+                branchViewer.grabber.nudgeHandlePosition(delta)
             }
         )
 
@@ -596,9 +595,9 @@ open class CellTrackingBase(
 
                 val nearMenu = ::leftVRMenu.isInitialized && leftVRMenu.isCursorNear(
                     pos, if (lastMenuProximity) 0.12f else 0.1f)
-                val nearGraph = ::graphViewer.isInitialized && graphViewer.visible &&
-                        graphViewer.grabber.distanceToBox(
-                            graphViewer.grabber, graphViewer.boundingBox, pos) < threshold
+                val nearGraph = ::branchViewer.isInitialized && branchViewer.visible &&
+                        branchViewer.grabber.distanceToBox(
+                            branchViewer.grabber, branchViewer.boundingBox, pos) < threshold
 
                 val near = nearMenu || nearGraph
                 if (near != lastMenuProximity) {
@@ -622,8 +621,8 @@ open class CellTrackingBase(
 
     /** Updates the graph view layout or the style only, if [styleOnly] is true. */
     fun updateGraphView() {
-        if (!::graphViewer.isInitialized) return
-        graphViewer.refresh()
+        if (!::branchViewer.isInitialized) return
+        branchViewer.refresh()
     }
 
     /** Samples a given [volume] from an [origin] point along a [direction].
@@ -774,7 +773,7 @@ open class CellTrackingBase(
             thumbstickMovement.deregisterBehavior()
         }
 
-        graphViewer.stopHoverThread()
+        branchViewer.stopHoverThread()
 
         logger.info("Cleaned up basic VR objects. Objects left: ${sciview.allSceneNodes.map { it.name }}")
 

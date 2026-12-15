@@ -26,7 +26,7 @@ import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
 
-class GraphViewer(
+class BranchViewer(
     sv: SciView,
     val mastodon: ProjectModel,
     private val hmd: OpenXRHMD,
@@ -42,7 +42,7 @@ class GraphViewer(
     private val isCursorNear: () -> Boolean,
     /** Called with the spot's timepoint when the user clicks a spot. */
     var onTimepointRequested: ((Int) -> Unit)? = null
-) : Mesh("GraphViewer") {
+) : Mesh("BranchViewer") {
 
     /** Panel size in local units. */
     var panelWidth = 0.3f
@@ -366,7 +366,7 @@ class GraphViewer(
     }
 
     private fun startHoverThread() {
-        hoverThread = thread(isDaemon = true, name = "GraphViewerHover") {
+        hoverThread = thread(isDaemon = true, name = "BranchViewerHover") {
             try {
                 while (!Thread.currentThread().isInterrupted) {
                     if (visible && isCursorNear()) {
@@ -540,11 +540,11 @@ class GraphViewer(
             }
         }
         spotInstancer = InstancedNode(sphere).apply {
-            name = "GraphViewerSpots"
+            name = "BranchViewerSpots"
             instancedProperties["Color"] = { Vector4f(1f) }
         }
         linkInstancer = InstancedNode(cylinder).apply {
-            name = "GraphViewerLinks"
+            name = "BranchViewerLinks"
             instancedProperties["Color"] = { linkColor }
         }
         grabber.addChild(spotInstancer!!)

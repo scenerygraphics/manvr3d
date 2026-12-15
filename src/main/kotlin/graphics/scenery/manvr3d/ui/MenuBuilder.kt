@@ -466,7 +466,7 @@ class MenuBuilder(
             }, default = manvr3d.showUncertainty, textInFront = true, grabable = false)
 
         val graphToggleBtn = ToggleButton("Show Graph", "Hide Graph", command = { state ->
-            vrBase.graphViewer.visible = state
+            vrBase.branchViewer.visible = state
         }, default = false, textInFront = true, grabable = false)
 
         menu.addRow("Tracking Menu", uncertaintyToggleBtn, graphToggleBtn)

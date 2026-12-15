@@ -654,7 +654,7 @@ class Manvr3dMain: TimepointObserver {
                 geometryHandler.showInstancedLinks()
                 geometryHandler.showInstancedSpots(currentTimepoint, currentColorizer)
                 if (::vrTracking.isInitialized) {
-                    vrTracking.graphViewer.onGraphChanged()
+                    vrTracking.branchViewer.onGraphChanged()
                 }
             },
             {
@@ -686,7 +686,7 @@ class Manvr3dMain: TimepointObserver {
             geometryHandler.showInstancedSpots(currentTimepoint, currentColorizer)
             geometryHandler.updateLinkColors(currentColorizer)
             if (::vrTracking.isInitialized) {
-                vrTracking.graphViewer.refreshStyles()
+                vrTracking.branchViewer.refreshStyles()
             }
         }
     }
@@ -1021,7 +1021,7 @@ class Manvr3dMain: TimepointObserver {
         updateBdvTimepointFromSciview(currentTimepoint)
         goToTimepoint(currentTimepoint)
         if (::vrTracking.isInitialized) {
-            vrTracking.graphViewer.currentTp = timepoint
+            vrTracking.branchViewer.currentTp = timepoint
         }
     }
 
